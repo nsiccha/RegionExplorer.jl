@@ -43,6 +43,8 @@ html(x) = sprint(show, "text/html", x)
     @test occursin("\"karte\"", js) && occursin("\"punkte\"", js)
     @test occursin("addEventListener", js) && occursin("htmxoTableSearch", js)
     @test occursin("window.regionExplorerAct", js)
+    # AoV's documented click event (AoV b4093e2), no polling of AoV internals.
+    @test occursin("aov:click", js) && !occursin("setInterval", js) && !occursin("AoV.views", js)
     # Resolved behaviour: chart clicks never scroll or navigate away.
     @test !occursin("scrollIntoView", js) && !occursin("window.location", js)
     nav = html(zoom_links([(; key = "kreis-alle", text = "Alle", url = "/karte/alle", table = "#t", q = ""),
@@ -52,6 +54,9 @@ html(x) = sprint(show, "text/html", x)
     @test occursin("hx-get=\"/karte/01004\"", nav) && occursin("hx-target=\"#map\"", nav)
     @test occursin("data-region-zoom=\"kreis-01004\"", nav)
     @test occursin("data-region-action", nav) && count("data-region-action", nav) == 1
+    folded = html(zoom_links([(; key = "k$i", text = "K$i", url = "/k/$i") for i in 1:20];
+                             target = "#map", label = "Kreis:", collapse_above = 16))
+    @test occursin("<details", folded) && occursin("Kreis (20)", folded)
 end
 
 @testset "Maps" begin
@@ -72,35 +77,57 @@ end
     @test vl["config"]["mark"]["cursor"] == "pointer"
     @test vl["config"]["legend"]["orient"] == "bottom"
     @test any(t -> get(t, "field", "") == "district", vl["encoding"]["tooltip"])
+    # Marks on the map: points at longitude/latitude over the polygons.
+    pts = AlgebraOfVega.data((lon = [0.5], lat = [0.5], name = ["P"])) * AlgebraOfVega.mapping(:lon, :lat) *
+          AlgebraOfVega.visual(AlgebraOfVega.Makie.Scatter)
+    vm = AlgebraOfVega.to_vegalite(choropleth((AGS = ["01001"], share = [1.0]), geo; color = :share => "A", marks = pts))
+    @test occursin("longitude", repr(vm)) && occursin("geoshape", repr(vm))
     # Captions write AoV's own words in German.
     cap = html(captioned(spec, "re-test"; title = "T", short = "S", long = (h.p("L"),)))
     @test occursin("Daten anzeigen", cap) && !occursin("Show data", cap)
+end
+
+@testset "Layout" begin
+    entries = [(; key = "region-de", text = "Deutschland", url = "/region/de"),
+               (; key = "region-01", text = "Schleswig-Holstein", url = "/region/01")]
+    crumbs = html(breadcrumb(entries; target = "#r"))
+    @test occursin("hx-get=\"/region/de\"", crumbs) && !occursin("hx-get=\"/region/01\"", crumbs)
+    @test occursin("<strong>Schleswig-Holstein</strong>", crumbs)
+    one = html(zoom_link((; key = "kita-K1", text = "Kita A", url = "/ansicht/kita-K1", target = "#view"); target = "#r"))
+    @test occursin("hx-target=\"#view\"", one)   # an entry's own target wins
+    body = region_body(h.p("map"), h.p("view"); nav = (h.p("nav"),), view_id = "v")
+    page = html(explorer_layout(body; id = "r"))
+    @test occursin("id=\"r\"", page) && occursin("id=\"v\"", page)
+    @test occursin("Nur Karte", page) && occursin("Nur Ansicht", page) && occursin("role=\"separator\"", page)
+    assets = html(h.div(explorer_assets()...))
+    @test occursin("--region-split", assets) && occursin("localStorage", assets) && occursin("htmx:afterSettle", assets)
+    vl = AlgebraOfVega.to_vegalite(ranking((district = ["A", "B"], share = [10.0, 30.0], key = ["a", "b"]);
+                                           label = :district, value = :share, xlabel = "Anteil", ylabel = "Kreis"))
+    @test vl["encoding"]["y"]["sort"] == ["B", "A"]   # highest first
 end
 
 @testset "Explorer table" begin
     rows = [(id = "K1", kreis = "Neumünster", name = "Kita A", n = 10),
             (id = "K2", kreis = "Neumünster", name = "Kita B", n = missing),
             (id = "K3", kreis = "Flensburg", name = "Kita C", n = 30)]
-    total(g) = sum(skipmissing(r.n for r in g.members); init = 0)
     columns = [Column("Name"; cell = r -> r.name),
                Column("Kinder"; help = "Zahl der Kinder", cell = r -> de_int(r.n), value = r -> r.n,
-                      group = g -> de_int(total(g)), group_value = total)]
+                      summary = ColumnSummary(:sum, r -> r.n))]
     groupings = Pair{String,Any}["Kreis" => (r -> r.kreis), "Alle" => nothing]
-    t = html(explorer_table(rows; columns, key = r -> r.id, id = "t-explorer",
-                            detail_url = r -> "/kita/" * r.id, groupings, group_by = "Kreis"))
+    detail_url = r -> "/kita/" * r.id
+    t = html(explorer_table(rows; columns, key = r -> r.id, id = "t-explorer", detail_url, groupings,
+                            group_by = "Kreis"))
     @test occursin("t-explorer", t) && occursin("Kita A", t) && occursin("Kita C", t)
     @test occursin("data-htmxo-leaf=\"K1\"", t) && occursin("/kita/K1", t)
     @test occursin("Neumünster", t) && occursin("Flensburg", t)
-    @test occursin("Zahl der Kinder", t)          # column help in the header
-    @test occursin(">10<", t) && occursin(">30<", t)  # group sums
+    @test occursin("Zahl der Kinder", t)            # column help in the header
     @test occursin("data-sort-value=\"10.0\"", t)
-    @test !occursin("No matching rows", t)        # German table texts
-    # Nested levels name groups by their path; the callbacks get the level's own name.
-    seen = String[]
-    explorer_table(rows; columns, key = r -> r.id, id = "t-nested", groupings,
-                   group_by = ["Kreis"], group_label = g -> (push!(seen, g.grouping * ":" * g.name); g.name))
-    @test "Kreis:Neumünster" in seen
-    flat = html(explorer_table(rows; columns, key = r -> r.id, id = "t-flat"))
+    @test !occursin("No matching rows", t)          # German table texts
+    @test !occursin("hx-get=\"/", replace(t, "/kita/" => ""))  # regrouping needs no route
+    # Nested levels (pills) work the same way.
+    @test occursin("Kita B", html(explorer_table(rows; columns, key = r -> r.id, id = "t-nested",
+                                                 detail_url, groupings, group_by = ["Kreis"])))
+    flat = html(explorer_table(rows; columns, key = r -> r.id, id = "t-flat", detail_url))
     @test occursin("Kita B", flat) && occursin("–", flat)
 end
 

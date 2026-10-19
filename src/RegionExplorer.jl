@@ -12,8 +12,9 @@ import AlgebraOfVega as AoV
 export missingish, de_number, de_int, de_percent, de_signed_percent,
     url_base, assets_prefix, risk_level, risk_inline, risk_badge, numcell,
     simulated_badge, GERMAN, POINTER, captioned, merge_features_by_key,
-    geo_subset, choropleth, Column, explorer_table, zoom_links,
-    chart_click_script, glossary, kpi_tile, explorer_page
+    geo_subset, choropleth, ranking, Column, explorer_table, zoom_links, zoom_link, breadcrumb,
+    chart_click_script, explorer_layout, region_body, explorer_assets,
+    glossary, kpi_tile, explorer_page
 
 # --- Missing values ---------------------------------------------------------
 
@@ -102,10 +103,15 @@ const GERMAN = AoV.config(config = Dict(
     "axisX" => Dict("labelAngle" => 0)))
 const POINTER = AoV.config(config = Dict("mark" => Dict("cursor" => "pointer")))
 
-"Chart with title, one-line reading aid and an expandable explanation, captions in German."
-captioned(spec, id; title, short, long, texts = AoV.plot_texts(:de)) =
+"""
+Chart with title, one-line reading aid and an expandable explanation, captions
+in German. Other keywords forward to AoV's `with_plot_caption` (e.g.
+`images=(), data_download=false, html_download=false` for a map that serves as
+a selector in a narrow panel).
+"""
+captioned(spec, id; title, short, long, texts = AoV.plot_texts(:de), kw...) =
     AoV.with_plot_caption(spec, HTMXObjects.CaptionSpec(; title, short, long = h.div(long...));
-                          plot_id = id, texts)
+                          plot_id = id, texts, kw...)
 
 # --- Maps -----------------------------------------------------------------------
 
@@ -162,44 +168,82 @@ Regions of `geo` (a GeoJSON FeatureCollection) coloured by a column of
 `values`, joined on `key`. `color` is an AoV mapping pair such as
 `:share => "Anteil (%)"`; `tooltip` lists Vega-Lite tooltip entries. The legend
 sits below the map. Clickable (`POINTER`) with German numbers (`GERMAN`). To
-zoom, pass `geo_subset(geo, keys)` and the matching rows.
+zoom, pass `geo_subset(geo, keys)` and the matching rows. `marks` adds layers
+on the map, e.g. points at longitude/latitude (`mapping(:lon, :lat) * visual(Scatter)`).
 """
 function choropleth(values, geo; key = :AGS, color, tooltip = Any[], height = 440,
                     color_scale = (; colormap = :blues), geoshape_kw = (;),
-                    stroke = "white", strokeWidth = 0.75)
-    return AoV.data(values) * AoV.mapping(key; color) * AoV.geoshape(geo; geoshape_kw...) *
-           AoV.visual(; stroke, strokeWidth) *
-           AoV.config(height = height, scales = AoV.scales(Color = color_scale),
-                      config = Dict("legend" => Dict("orient" => "bottom", "titleLimit" => 0,
-                                                     "gradientLength" => 260)),
-                      encoding = Dict("tooltip" => tooltip)) * POINTER * GERMAN
+                    stroke = "white", strokeWidth = 0.75, marks = nothing)
+    polygons = AoV.data(values) * AoV.mapping(key; color) * AoV.geoshape(geo; geoshape_kw...) *
+               AoV.visual(; stroke, strokeWidth) * AoV.config(encoding = Dict("tooltip" => tooltip))
+    layers = marks === nothing ? polygons : polygons + marks
+    return layers * AoV.config(height = height, scales = AoV.scales(Color = color_scale),
+                               config = Dict("legend" => Dict("orient" => "bottom", "titleLimit" => 0,
+                                                              "gradientLength" => 260))) * POINTER * GERMAN
 end
 
 """
-    zoom_links(entries; target, label, class="region-explorer-zoom")
+    ranking(values; label, value, xlabel, ylabel, tooltip=[])
+
+Dot ranking of regions by `value` (one row per region, highest first): the
+friendly companion of a choropleth. Clickable (`POINTER`) with German numbers.
+"""
+function ranking(values; label, value, xlabel, ylabel, tooltip = Any[], color = "#2a78d6")
+    labels = collect(getproperty(values, label))
+    order = labels[sortperm(collect(getproperty(values, value)); rev = true, by = v -> missingish(v) ? -Inf : v)]
+    return AoV.data(values) * AoV.mapping(value => xlabel, y = label => ylabel) *
+           AoV.visual(AoV.Makie.Scatter; color, markersize = 9) *
+           AoV.config(height = 22 * length(labels) + 40,
+                      encoding = Dict("y" => Dict("sort" => order), "tooltip" => tooltip)) * POINTER * GERMAN
+end
+
+"""
+    zoom_links(entries; target, label, class="region-explorer-zoom", collapse_above=nothing)
 
 In-place zoom controls for a map: one `hx-get` link per entry, swapping the
-entry's `url` into `target`. Each entry is a named tuple
-`(; key, text, url, table=nothing, q=nothing)`; with `table`, the link also
-sets that table's search to `q` (`""` clears it). Links carry
-`data-region-zoom=key`, so a chart click can trigger the same link
+entry's `url` into its `target` (default: the `target` keyword). Each entry is
+a named tuple `(; key, text, url, target=nothing, table=nothing, q=nothing)`;
+with `table`, the link also sets that table's search to `q` (`""` clears it).
+Links carry `data-region-zoom=key`, so a chart click can trigger the same link
 (`chart_click_script` action `zoom`). They are plain `hx-get` links, so a
-`record!` static export rewrites them to the recorded fragments.
+`record!` static export rewrites them to the recorded fragments. More than
+`collapse_above` entries fold into a `<details>` named by `label` and the count.
 """
-function zoom_links(entries; target, label, class = "region-explorer-zoom")
+function zoom_links(entries; target, label, class = "region-explorer-zoom", collapse_above = nothing)
     links = Any[]
     for (i, e) in enumerate(entries)
         i > 1 && push!(links, " · ")
-        attrs = (; href = "#", hx_get = e.url, hx_target = target, hx_swap = "innerHTML",
-                 data_region_zoom = e.key, onclick = "event.preventDefault()")
-        if get(e, :table, nothing) !== nothing
-            attrs = merge(attrs, (; data_region_action = "{\"table\":" * _js_string(e.table) *
-                ",\"q\":" * _js_string(something(get(e, :q, nothing), "")) * "}"))
-        end
-        push!(links, h.a(e.text; attrs...))
+        push!(links, _zoom_link(e, target))
+    end
+    if collapse_above !== nothing && length(entries) > collapse_above
+        return h.details(class = class)(h.summary(string(rstrip(label, ':'), " (", length(entries), ")")), h.p(links...))
     end
     return h.p(class = class)(h.small(label), " ", links...)
 end
+
+"One `zoom_links` link on its own, e.g. inside a detail fragment."
+zoom_link(e; target) = _zoom_link(e, target)
+
+function _zoom_link(e, target)
+    attrs = (; href = "#", hx_get = e.url, hx_target = something(get(e, :target, nothing), target),
+             hx_swap = "innerHTML", data_region_zoom = e.key, onclick = "event.preventDefault()")
+    if get(e, :table, nothing) !== nothing
+        attrs = merge(attrs, (; data_region_action = "{\"table\":" * _js_string(e.table) *
+            ",\"q\":" * _js_string(something(get(e, :q, nothing), "")) * "}"))
+    end
+    return h.a(e.text; attrs...)
+end
+
+"""
+    breadcrumb(entries; target)
+
+Where the map stands, e.g. Deutschland › Schleswig-Holstein › Neumünster.
+Entries are `zoom_links` entries; all but the last are links that zoom back
+out in place, the last is the current region.
+"""
+breadcrumb(entries; target) = h.nav(aria_label = "breadcrumb", class = "region-explorer-breadcrumb")(
+    h.ul((h.li(i == length(entries) ? h.strong(e.text) : _zoom_link(e, target))
+          for (i, e) in enumerate(entries))...))
 
 # Minimal JSON string literal for the data attribute above.
 _js_string(s) = "\"" * replace(string(s), "\\" => "\\\\", "\"" => "\\\"") * "\""
@@ -207,11 +251,12 @@ _js_string(s) = "\"" * replace(string(s), "\\" => "\\\\", "\"" => "\\\"") * "\""
 # --- Chart clicks: update the table in place --------------------------------------
 
 """
-    chart_click_script(routes; interval_ms=500) -> String
+    chart_click_script(routes) -> String
 
 Wire AoV chart clicks to in-page actions; nothing scrolls. `routes` maps a
-chart id to a JS function `function(d){ ... }` that receives the clicked datum
-and returns an action object (or nothing):
+plot id to a JS function `function(d){ ... }` that receives the clicked mark's
+row (AoV's `aov:click` event, `event.detail.datum`; a map region gives its
+table row) and returns an action object (or nothing):
 
 - `zoom: key`: click the `zoom_links` link(s) with `data-region-zoom=key`
   (zoom the map; the link applies its own table search);
@@ -219,12 +264,9 @@ and returns an action object (or nothing):
 - `open: key`: expand the master row of leaf `key` in place (lazy detail
   included), within `table` when given.
 
-`window.regionExplorerAct(action)` runs the same actions from a link. The
-script polls `window.AoV.views` to attach listeners (re-wiring views a zoom
-replaced) until AoV has a documented click hook (AoV snag
-`aov-mark-click-h-42ead2bc`).
+`window.regionExplorerAct(action)` runs the same actions from a link.
 """
-function chart_click_script(routes::AbstractDict; interval_ms = 500)
+function chart_click_script(routes::AbstractDict)
     entries = join(["    " * _js_string(k) * ": " * v for (k, v) in routes], ",\n")
     return """
 (function(){
@@ -253,18 +295,10 @@ $(entries)
     var a = JSON.parse(el.getAttribute('data-region-action'));
     a.zoom = null; act(a);
   });
-  function wire(){
-    var views = window.AoV && window.AoV.views; if(!views) return;
-    Object.keys(routes).forEach(function(id){
-      var v = views[id]; if(!v || v.__regionExplorerWired) return;
-      v.__regionExplorerWired = true;
-      v.addEventListener('click', function(e, item){
-        var d = item && item.datum; if(!d) return;
-        act(routes[id](d));
-      });
-    });
-  }
-  setInterval(wire, $(interval_ms));
+  document.addEventListener('aov:click', function(e){
+    var route = routes[e.detail.id];
+    if(route) act(route(e.detail.datum));
+  });
 })();
 """
 end
@@ -272,70 +306,178 @@ end
 # --- The explorer table -------------------------------------------------------------
 
 """
-    Column(label; cell, value=nothing, help=nothing, group=nothing, group_value=nothing)
+    Column(label; cell, value=nothing, help=nothing, summary=nothing)
 
 One column of an `explorer_table`. `cell(row)` renders the row's content (a
 string, a node or a tuple of them); `value(row)` is its numeric sort value
-(`nothing` sorts by the text). `group(g)` renders the column in a group row
-and `group_value(g)` its sort value, where `g = (; name, grouping, path,
-members)`; without `group` the group cell shows "–". `help` explains the
-column in its header (ⓘ).
+(`nothing` sorts by the text). `summary` is the column's value in a group row,
+an HTMXObjects `ColumnSummary` (`:sum`, `:mean`, `:ratio`, …) that the browser
+recomputes for every grouping. `help` explains the column in its header (ⓘ).
 """
 struct Column
     label::String
     cell::Function
     value::Union{Nothing,Function}
     help::Union{Nothing,String}
-    group::Union{Nothing,Function}
-    group_value::Union{Nothing,Function}
+    summary::Union{Nothing,HTMXObjects.ColumnSummary}
 end
 
-Column(label; cell, value = nothing, help = nothing, group = nothing, group_value = nothing) =
-    Column(label, cell, value, help, group, group_value)
+Column(label; cell, value = nothing, help = nothing, summary = nothing) =
+    Column(label, cell, value, help, summary)
 
 _header(c::Column) = c.help === nothing ? c.label : HTMXObjects.ColumnSpec(c.label; help = c.help)
 _td(content, v) = v === nothing ? h.td(_splat(content)...) : numcell(content, v)
 _cell(c::Column, r) = _td(c.cell(r), c.value === nothing ? nothing : c.value(r))
-_group_cell(c::Column, g) = c.group === nothing ? h.td("–") :
-    _td(c.group(g), c.group_value === nothing ? nothing : c.group_value(g))
-
-# Group callbacks get the group's own name and the grouping it belongs to: a
-# single `group_by` name keeps plain keys, a list names groups by their path.
-function _group_info(k, members, group_by, groupings)
-    if group_by isa AbstractVector
-        path = HTMXObjects.group_path(k)
-        return (; name = last(path), grouping = group_by[length(path)], path, members)
-    end
-    grouping = something(group_by, first(first(groupings)))
-    return (; name = string(k), grouping, path = [string(k)], members)
-end
 
 """
-    explorer_table(rows; columns, key, id, detail_url=nothing, groupings=nothing,
-                   group_by=nothing, group_by_url=nothing, group_label=g -> (h.strong(g.name),),
+    explorer_table(rows; columns, key, id, detail_url, groupings=nothing, group_by=nothing,
                    texts=table_texts(:de), kw...)
 
 One sortable, searchable master/detail table over `rows`, its columns given
-as `Column`s. With `groupings` (`name => row -> key` pairs, `nothing` for the
-flat view) the rows regroup: group rows show `group_label(g)` in the first
-column and each column's `group(g)`. Leaves open their detail in place from
-`detail_url(row)`, the leaf label being the toggle. Other keywords forward to
-`master_detail_table` (`initially_open`, `search_query`, …).
+as `Column`s. Every leaf opens its detail in place from `detail_url(row)`
+(drill-down is always there), the leaf label being the toggle. With
+`groupings` (`name => row -> key` pairs, `nothing` for the flat view) the
+reader regroups in the browser, with no request, so a `record!` static bundle
+regroups too; group rows show the key, the count and each column's `summary`.
+Other keywords forward to `master_detail_table` (`initially_open`,
+`search_query`, …).
 """
-function explorer_table(rows; columns::AbstractVector{Column}, key, id, detail_url = nothing,
-                        groupings = nothing, group_by = nothing, group_by_url = nothing,
-                        group_label = g -> (h.strong(g.name),),
+function explorer_table(rows; columns::AbstractVector{Column}, key, id, detail_url,
+                        groupings = nothing, group_by = nothing,
                         texts = HTMXObjects.table_texts(:de), kw...)
     headers = Any[_header(c) for c in columns]
     master = r -> Tuple(_cell(c, r) for c in columns)
-    grouped = groupings === nothing ? (;) : (; groupings, group_by, group_by_url,
-        group_master = (k, ms) -> begin
-            g = _group_info(k, ms, group_by, groupings)
-            (h.td(_splat(group_label(g))...), (_group_cell(c, g) for c in columns[2:end])...)
-        end)
+    grouped = groupings === nothing ? (;) : (; groupings, group_by,
+        group_summary = [c.label => c.summary for c in columns if c.summary !== nothing])
     return HTMXObjects.master_detail_table(headers, rows; key, master, detail_url, id, texts,
         searchable = true, detail_toggle = :label, grouped..., kw...)
 end
+
+# --- Map-left, view-right layout --------------------------------------------------
+
+const _LAYOUT_MODES = ("karte" => "Nur Karte", "beides" => "Karte und Ansicht", "ansicht" => "Nur Ansicht")
+
+"""
+    explorer_layout(body; id, label="Anzeige:")
+
+The persistent frame of a region explorer: three buttons to show only the
+map, both, or only the view, and the zoom target `id` holding `body`
+(`region_body`). The split and the mode are remembered per browser; a zoom
+swaps the body only, so they survive it.
+"""
+explorer_layout(body; id, label = "Anzeige:") = h.div(class = "region-explorer", data_region_layout = "beides")(
+    h.p(class = "region-explorer-modes")(h.small(label), " ",
+        (h.button(text; type = "button", class = mode == "beides" ? "outline contrast" : "outline secondary",
+                  data_region_mode = mode) for (mode, text) in _LAYOUT_MODES)...),
+    h.div(; id, class = "region-explorer-body")(body))
+
+"""
+    region_body(map, view; nav=(), view_id="region-explorer-view")
+
+One region's content: `nav` (breadcrumb, zoom links) above the map on the left
+and `view` (usually an HTMXObjects `tabset`) on the right, with a divider you
+drag sideways (or move with ←/→). `view_id` is the target for swapping the
+view alone (a Kita picked on the map), leaving the map as it is.
+"""
+region_body(map, view; nav = (), view_id = "region-explorer-view") = h.div(class = "region-explorer-region")(
+    nav...,
+    h.div(class = "region-explorer-grid")(
+        h.div(class = "region-explorer-map")(map),
+        h.div(class = "region-explorer-divider", role = "separator", aria_orientation = "vertical",
+              aria_label = "Breite von Karte und Ansicht", tabindex = "0"),
+        h.div(id = view_id, class = "region-explorer-view")(view)))
+
+const _LAYOUT_CSS = """
+.region-explorer{--region-split:42%}
+.region-explorer-modes{margin-bottom:.5rem}
+.region-explorer-modes button{padding:.2rem .7rem;font-size:.85rem;margin:0 .25rem 0 0;width:auto}
+.region-explorer-breadcrumb ul{margin-bottom:.25rem}
+.region-explorer-zoom{font-size:.9rem;line-height:1.6;margin-bottom:.5rem}
+details.region-explorer-zoom summary{font-size:.9rem}
+.region-explorer-grid{display:grid;grid-template-columns:minmax(220px,var(--region-split)) .6rem minmax(0,1fr);gap:.75rem;align-items:start}
+.region-explorer-map{position:sticky;top:1rem;min-width:0}
+.region-explorer-view{min-width:0}
+.region-explorer-divider{align-self:stretch;cursor:col-resize;border-radius:.3rem;background:var(--pico-muted-border-color);min-height:12rem}
+.region-explorer-divider:hover,.region-explorer-divider:focus-visible,.region-explorer-divider.dragging{background:var(--pico-primary-background)}
+.region-explorer[data-region-layout="karte"] .region-explorer-grid{grid-template-columns:minmax(0,1fr)}
+.region-explorer[data-region-layout="karte"] .region-explorer-view,
+.region-explorer[data-region-layout="karte"] .region-explorer-divider,
+.region-explorer[data-region-layout="ansicht"] .region-explorer-map,
+.region-explorer[data-region-layout="ansicht"] .region-explorer-divider{display:none}
+.region-explorer[data-region-layout="ansicht"] .region-explorer-grid{grid-template-columns:minmax(0,1fr)}
+"""
+
+# Divider drag (pointer and ←/→), the three layout modes, the remembered split,
+# and the open tab kept across a zoom: once the swapped-in tabset has settled
+# (its links are live), it opens the tab of the same name when it has one (a
+# lazy tab then loads once).
+const _LAYOUT_JS = """
+(function(){
+  var KEY = 'region-explorer-layout';
+  function load(){ try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch(e){ return {}; } }
+  function save(st){ try { localStorage.setItem(KEY, JSON.stringify(st)); } catch(e){} }
+  function refit(){ window.dispatchEvent(new Event('resize')); }
+  function apply(root){
+    var st = load();
+    if(st.split) root.style.setProperty('--region-split', st.split + '%');
+    setMode(root, st.mode || 'beides', false);
+  }
+  function setMode(root, mode, persist){
+    root.setAttribute('data-region-layout', mode);
+    root.querySelectorAll('[data-region-mode]').forEach(function(b){
+      var on = b.getAttribute('data-region-mode') === mode;
+      b.className = on ? 'outline contrast' : 'outline secondary';
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    if(persist){ var st = load(); st.mode = mode; save(st); refit(); }
+  }
+  function setSplit(root, pct){
+    pct = Math.max(20, Math.min(80, pct));
+    root.style.setProperty('--region-split', pct + '%');
+    var st = load(); st.split = Math.round(pct); save(st);
+  }
+  function init(){ document.querySelectorAll('.region-explorer').forEach(apply); }
+  document.addEventListener('DOMContentLoaded', init);
+  if(document.readyState !== 'loading') init();
+  document.addEventListener('click', function(e){
+    var b = e.target.closest && e.target.closest('[data-region-mode]'); if(!b) return;
+    setMode(b.closest('.region-explorer'), b.getAttribute('data-region-mode'), true);
+  });
+  document.addEventListener('pointerdown', function(e){
+    var dv = e.target.closest && e.target.closest('.region-explorer-divider'); if(!dv) return;
+    var root = dv.closest('.region-explorer'), grid = dv.closest('.region-explorer-grid');
+    e.preventDefault(); dv.classList.add('dragging');
+    function move(ev){ var r = grid.getBoundingClientRect(); setSplit(root, 100 * (ev.clientX - r.left) / r.width); }
+    function up(){ dv.classList.remove('dragging'); document.removeEventListener('pointermove', move);
+                   document.removeEventListener('pointerup', up); refit(); }
+    document.addEventListener('pointermove', move); document.addEventListener('pointerup', up);
+  });
+  document.addEventListener('keydown', function(e){
+    var dv = e.target.closest && e.target.closest('.region-explorer-divider'); if(!dv) return;
+    if(e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    var root = dv.closest('.region-explorer'), st = load();
+    setSplit(root, (st.split || 42) + (e.key === 'ArrowLeft' ? -5 : 5)); refit();
+  });
+  var openTab = null;
+  function activeTab(el){ var a = el && el.querySelector('.tabset nav a.contrast'); return a ? a.textContent.trim() : null; }
+  document.addEventListener('htmx:beforeSwap', function(e){
+    var t = e.detail.target; if(!t || !t.closest || !t.closest('.region-explorer')) return;
+    if(t.querySelector('.tabset')) openTab = activeTab(t);
+  });
+  document.addEventListener('htmx:afterSettle', function(e){
+    var t = e.detail.target; if(!openTab || !t || !t.closest || !t.closest('.region-explorer')) return;
+    var name = openTab; openTab = null;
+    var links = t.querySelectorAll('.tabset nav a');
+    for(var i = 0; i < links.length; i++){
+      if(links[i].textContent.trim() === name){ if(!links[i].classList.contains('contrast')) links[i].click(); break; }
+    }
+  });
+})();
+"""
+
+"The layout's styles and script, once per page (`extra_head`)."
+explorer_assets() = (h.style(HTMXObjects.Raw(_LAYOUT_CSS)), h.script(HTMXObjects.Raw(_LAYOUT_JS)))
 
 # --- Glossary / KPI builders ----------------------------------------------------
 
