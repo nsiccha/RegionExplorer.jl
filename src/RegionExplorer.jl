@@ -60,10 +60,18 @@ url_base(pfx) = begin
     isempty(c) ? "" : "/" * c
 end
 
-"Page-relative vendor path: works behind a path-stripping proxy and in a static bundle."
-function assets_prefix(target::AbstractString)
+"""
+Vendor path for the page at `target`. Behind a path-stripping proxy (`base`,
+e.g. "/p/SQKM") it is absolute under that mount: the proxy hands `/p/SQKM`
+and `/p/SQKM/` to the app as the same `/`, but the browser resolves a
+relative path against `/p/` for the first. Standalone (no `base`: a direct
+visit or a static bundle) it is page-relative, one `../` per directory the
+browser resolves against, so a trailing slash counts.
+"""
+function assets_prefix(target::AbstractString; base::AbstractString = "")
+    isempty(base) || return base * "/assets/vendor"
     path = first(split(target, '?'; limit = 2))
-    depth = max(count(!isempty, split(path, '/')) - 1, 0)
+    depth = max(count(==('/'), path) - 1, 0)
     return "../"^depth * "assets/vendor"
 end
 

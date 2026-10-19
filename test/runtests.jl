@@ -25,6 +25,9 @@ end
     @test assets_prefix("/") == "assets/vendor"
     @test assets_prefix("/kreis/01001") == "../assets/vendor"
     @test assets_prefix("/a/b/c") == "../../assets/vendor"
+    @test assets_prefix("/daten/") == "../assets/vendor"
+    @test assets_prefix("/"; base = "/p/SQKM") == "/p/SQKM/assets/vendor"
+    @test assets_prefix("/region/01004?x=1"; base = "/p/SQKM") == "/p/SQKM/assets/vendor"
 end
 
 @testset "Risk helpers" begin
