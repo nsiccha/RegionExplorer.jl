@@ -1,6 +1,7 @@
 using Test
 using RegionExplorer
 using HTMXObjects
+using AlgebraOfVega
 
 @testset "German formatting" begin
     @test de_number(1234.56; digits = 1) == "1.234,6"
@@ -34,54 +35,73 @@ end
     @test risk_level(0.7; labels = ("high", "mid", "low")) == "high"
 end
 
-@testset "Click-through script" begin
-    js = click_through_script(Dict("karte" => "function(d){ return 'row-' + d.AGS; }");
-                              open_fn = "sqkmOpenRow")
-    @test occursin("sqkmOpenRow", js)
-    @test occursin("'karte'", js)
-    @test occursin("row-", js)
-    @test occursin("addEventListener", js)
-    # Resolved behaviour: no scrolling unless explicitly requested.
-    @test !occursin("scrollIntoView", js)
-    @test occursin("scrollIntoView",
-                   click_through_script(Dict("k" => "function(d){ return 'r'; }"); scroll = true))
-    fjs = filter_through_script(Dict("karte" => "function(d){ return {q: d.district, fokus: d.AGS}; }");
-                                table = "#explorer", zoom_url = "/karte", zoom_target = "#map")
-    @test occursin("htmxoTableSearch", fjs)
-    @test occursin("fokus=", fjs)
-    @test !occursin("scrollIntoView", fjs)
+html(x) = sprint(show, "text/html", x)
+
+@testset "Chart clicks and zoom links" begin
+    js = chart_click_script(Dict("karte" => "function(d){ return {zoom: 'kreis-' + d.AGS}; }",
+                                 "punkte" => "function(d){ return {table: '#t', q: d.name, open: d.id}; }"))
+    @test occursin("\"karte\"", js) && occursin("\"punkte\"", js)
+    @test occursin("addEventListener", js) && occursin("htmxoTableSearch", js)
+    @test occursin("window.regionExplorerAct", js)
+    # Resolved behaviour: chart clicks never scroll or navigate away.
+    @test !occursin("scrollIntoView", js) && !occursin("window.location", js)
+    nav = html(zoom_links([(; key = "kreis-alle", text = "Alle", url = "/karte/alle", table = "#t", q = ""),
+                           (; key = "kreis-01004", text = "Neumünster", url = "/karte/01004")];
+                          target = "#map", label = "Karte zeigt:"))
+    # Plain hx-get links: a record! static export rewrites them.
+    @test occursin("hx-get=\"/karte/01004\"", nav) && occursin("hx-target=\"#map\"", nav)
+    @test occursin("data-region-zoom=\"kreis-01004\"", nav)
+    @test occursin("data-region-action", nav) && count("data-region-action", nav) == 1
 end
 
-@testset "Level validation" begin
-    parent = Level(; name = :kreis, rows = [(ags = "01001", n = 1)],
-                   key = r -> r.ags, headers = ["Kreis"], master = r -> (h.td(r.ags),))
-    child = Level(; name = :kita, rows = [(id = "K1", ags = "01001")],
-                  key = r -> r.id, headers = ["Kreis"], master = r -> (h.td(r.id),))
-    # Missing parent function must fail loudly, not silently flatten.
-    @test_throws ArgumentError explorer_table([parent, child]; id = "t-missing-parent")
-    @test_throws ArgumentError explorer_table([parent, parent, parent]; id = "t-three")
+@testset "Maps" begin
+    sq(x0, y0) = [[[x0, y0], [x0 + 1, y0], [x0 + 1, y0 + 1], [x0, y0]]]
+    feats = Any[Dict("properties" => Dict("AGS" => "01001"), "geometry" => Dict("type" => "Polygon", "coordinates" => sq(0, 0))),
+                Dict("properties" => Dict("AGS" => "01001"), "geometry" => Dict("type" => "Polygon", "coordinates" => sq(2, 0))),
+                Dict("properties" => Dict("AGS" => "01002"), "geometry" => Dict("type" => "MultiPolygon", "coordinates" => [sq(5, 5)]))]
+    merged = merge_features_by_key(feats, "AGS")
+    @test length(merged) == 2 && length(merged[1]["geometry"]["coordinates"]) == 2
+    geo = Dict{String,Any}("type" => "FeatureCollection", "features" => merged)
+    @test length(geo_subset(geo, Set(["01002"]))["features"]) == 1
+    spec = choropleth((AGS = ["01001", "01002"], share = [10.0, 20.0], district = ["A", "B"]), geo;
+                      color = :share => "Anteil (%)",
+                      tooltip = Any[Dict("field" => "district", "type" => "nominal", "title" => "Kreis")])
+    vl = AlgebraOfVega.to_vegalite(spec)
+    @test vl["mark"] == "geoshape" || vl["mark"]["type"] == "geoshape"
+    @test vl["config"]["locale"]["number"]["decimal"] == ","
+    @test vl["config"]["mark"]["cursor"] == "pointer"
+    @test vl["config"]["legend"]["orient"] == "bottom"
+    @test any(t -> get(t, "field", "") == "district", vl["encoding"]["tooltip"])
+    # Captions write AoV's own words in German.
+    cap = html(captioned(spec, "re-test"; title = "T", short = "S", long = (h.p("L"),)))
+    @test occursin("Daten anzeigen", cap) && !occursin("Show data", cap)
 end
 
-@testset "Explorer table renders hierarchy" begin
-    parents = [(ags = "01001", district = "Flensburg"), (ags = "01004", district = "Neumünster")]
-    kids = [(id = "K1", ags = "01004", name = "Kita A"), (id = "K2", ags = "01004", name = "Kita B"),
-            (id = "K3", ags = "01001", name = "Kita C")]
-    levels = [
-        Level(; name = :kreis, rows = parents, key = r -> "kreis-" * r.ags,
-              headers = ["Name"], master = r -> (h.td(r.district),),
-              detail_url = r -> "/kreis/" * r.ags),
-        Level(; name = :kita, rows = kids, key = r -> r.id,
-              headers = ["Name"], master = r -> (h.td(r.name),),
-              detail_url = r -> "/einrichtung/" * r.id, parent = r -> "kreis-" * r.ags),
-    ]
-    node = explorer_table(levels; id = "test-explorer", searchable = true)
-    html = sprint(show, "text/html", node)
-    @test occursin("test-explorer", html)
-    @test occursin("Flensburg", html)
-    @test occursin("Neumünster", html)
-    @test occursin("Kita A", html)
-    @test occursin("row-kreis-01004", html)
-    @test occursin("row-K1", html)
+@testset "Explorer table" begin
+    rows = [(id = "K1", kreis = "Neumünster", name = "Kita A", n = 10),
+            (id = "K2", kreis = "Neumünster", name = "Kita B", n = missing),
+            (id = "K3", kreis = "Flensburg", name = "Kita C", n = 30)]
+    total(g) = sum(skipmissing(r.n for r in g.members); init = 0)
+    columns = [Column("Name"; cell = r -> r.name),
+               Column("Kinder"; help = "Zahl der Kinder", cell = r -> de_int(r.n), value = r -> r.n,
+                      group = g -> de_int(total(g)), group_value = total)]
+    groupings = Pair{String,Any}["Kreis" => (r -> r.kreis), "Alle" => nothing]
+    t = html(explorer_table(rows; columns, key = r -> r.id, id = "t-explorer",
+                            detail_url = r -> "/kita/" * r.id, groupings, group_by = "Kreis"))
+    @test occursin("t-explorer", t) && occursin("Kita A", t) && occursin("Kita C", t)
+    @test occursin("data-htmxo-leaf=\"K1\"", t) && occursin("/kita/K1", t)
+    @test occursin("Neumünster", t) && occursin("Flensburg", t)
+    @test occursin("Zahl der Kinder", t)          # column help in the header
+    @test occursin(">10<", t) && occursin(">30<", t)  # group sums
+    @test occursin("data-sort-value=\"10.0\"", t)
+    @test !occursin("No matching rows", t)        # German table texts
+    # Nested levels name groups by their path; the callbacks get the level's own name.
+    seen = String[]
+    explorer_table(rows; columns, key = r -> r.id, id = "t-nested", groupings,
+                   group_by = ["Kreis"], group_label = g -> (push!(seen, g.grouping * ":" * g.name); g.name))
+    @test "Kreis:Neumünster" in seen
+    flat = html(explorer_table(rows; columns, key = r -> r.id, id = "t-flat"))
+    @test occursin("Kita B", flat) && occursin("–", flat)
 end
 
 @testset "Builders render" begin

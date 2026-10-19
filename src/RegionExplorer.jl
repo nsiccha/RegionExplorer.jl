@@ -1,13 +1,19 @@
 module RegionExplorer
 
-using HTMXObjects
-using AlgebraOfVega
+# The reusable core of a "region map + drill-down table" dashboard: German
+# formatting, captioned charts, choropleth maps that zoom in place, one
+# regroupable master/detail table driven by column definitions, chart clicks
+# that update the table instead of scrolling, and a Pico page shell. An app
+# supplies data, columns and explanations.
 
-export Level, explorer_table, explorer_map, explained_chart, captioned,
-    explorer_page, de_number, de_int, de_percent, de_signed_percent,
-    missingish, simulated_badge, glossary, kpi_tile,
-    click_through_script, filter_through_script, url_base, assets_prefix,
-    vl_config, chart, risk_level, risk_badge, risk_inline, numcell
+using HTMXObjects
+import AlgebraOfVega as AoV
+
+export missingish, de_number, de_int, de_percent, de_signed_percent,
+    url_base, assets_prefix, risk_level, risk_inline, risk_badge, numcell,
+    simulated_badge, GERMAN, POINTER, captioned, merge_features_by_key,
+    geo_subset, choropleth, Column, explorer_table, zoom_links,
+    chart_click_script, glossary, kpi_tile, explorer_page
 
 # --- Missing values ---------------------------------------------------------
 
@@ -75,33 +81,261 @@ risk_badge(p; class = "region-explorer-risk", kwargs...) = missingish(p) ? h.spa
     h.span(risk_level(p; kwargs...), h.br(), h.small(de_percent(p)); class,
            data_risk = risk_level(p; kwargs...))
 
+_splat(x) = x isa Tuple ? x : (x,)
+
 "Table cell carrying its numeric sort value (empty when missing)."
-numcell(text, value) = h.td(text; data_sort_value = missingish(value) ? "" : string(Float64(value)))
+numcell(text, value) = h.td(_splat(text)...; data_sort_value = missingish(value) ? "" : string(Float64(value)))
 
 # --- Simulated-data labelling -------------------------------------------------
 
 simulated_badge(label = "simulierte Daten"; class = "region-explorer-sim") =
     h.small(class = class)(label)
 
-# --- Vega-Lite base config (German numbers) -----------------------------------
+# --- Charts ---------------------------------------------------------------------
 
-const _VL_BASE = Dict(
+# Successive `config(config = …)` terms merge, so every chart ends in `* GERMAN`
+# (German number format 1.234,5 and horizontal x labels) and clickable charts
+# add `* POINTER`.
+const GERMAN = AoV.config(config = Dict(
     "locale" => Dict("number" => Dict("decimal" => ",", "thousands" => ".", "grouping" => [3],
                                       "currency" => ["", " €"])),
-    "axisX" => Dict("labelAngle" => 0))
+    "axisX" => Dict("labelAngle" => 0)))
+const POINTER = AoV.config(config = Dict("mark" => Dict("cursor" => "pointer")))
 
-"A later config(config=…) term replaces an earlier one, so merge once via vl_config."
-vl_config(extra::AbstractDict...) = merge(_VL_BASE, extra...)
+"Chart with title, one-line reading aid and an expandable explanation, captions in German."
+captioned(spec, id; title, short, long, texts = AoV.plot_texts(:de)) =
+    AoV.with_plot_caption(spec, HTMXObjects.CaptionSpec(; title, short, long = h.div(long...));
+                          plot_id = id, texts)
 
-chart(spec; kw...) = vdraw(spec; kw...)
+# --- Maps -----------------------------------------------------------------------
 
-# --- Captioned charts -----------------------------------------------------------
+"""
+    merge_features_by_key(features, key) -> Vector
 
-"Chart with title, one-line reading aid and an expandable explanation."
-captioned(spec, id; title, short, long) =
-    AlgebraOfVega.with_plot_caption(spec, HTMXObjects.CaptionSpec(; title, short, long = h.div(long...));
-                                    plot_id = id)
-explained_chart(spec; id, title, short, long) = captioned(spec, id; title, short, long)
+One MultiPolygon feature per `properties[key]`: boundary files (VG250) split
+some regions into several features, while the map draws one geometry per
+table row.
+"""
+function merge_features_by_key(features, key)
+    props_by_key = Dict{String,Any}()
+    coords_by_key = Dict{String,Vector{Any}}()
+    order = String[]
+    for f in features
+        props = f["properties"]
+        k = string(get(props, key, ""))
+        isempty(k) && continue
+        if !haskey(coords_by_key, k)
+            props_by_key[k] = props
+            coords_by_key[k] = Any[]
+            push!(order, k)
+        end
+        geom = get(f, "geometry", nothing)
+        geom === nothing && continue
+        coords = get(geom, "coordinates", nothing)
+        coords isa Vector || continue
+        if geom["type"] == "Polygon"
+            push!(coords_by_key[k], coords)
+        elseif geom["type"] == "MultiPolygon"
+            append!(coords_by_key[k], coords)
+        end
+    end
+    merged = Any[]
+    for k in order
+        push!(merged, Dict{String,Any}(
+            "type" => "Feature", "properties" => props_by_key[k],
+            "geometry" => Dict{String,Any}("type" => "MultiPolygon",
+                                           "coordinates" => coords_by_key[k])))
+    end
+    return merged
+end
+
+"The features whose `properties[key]` is in `keep`: the geometry of a zoomed map."
+geo_subset(geo, keep; key = "AGS") = Dict{String,Any}("type" => "FeatureCollection",
+    "features" => Any[f for f in geo["features"] if f["properties"][key] in keep])
+
+"""
+    choropleth(values, geo; key=:AGS, color, tooltip=[], height=440,
+               color_scale=(; colormap=:blues), geoshape_kw=(;), stroke="white",
+               strokeWidth=0.75)
+
+Regions of `geo` (a GeoJSON FeatureCollection) coloured by a column of
+`values`, joined on `key`. `color` is an AoV mapping pair such as
+`:share => "Anteil (%)"`; `tooltip` lists Vega-Lite tooltip entries. The legend
+sits below the map. Clickable (`POINTER`) with German numbers (`GERMAN`). To
+zoom, pass `geo_subset(geo, keys)` and the matching rows.
+"""
+function choropleth(values, geo; key = :AGS, color, tooltip = Any[], height = 440,
+                    color_scale = (; colormap = :blues), geoshape_kw = (;),
+                    stroke = "white", strokeWidth = 0.75)
+    return AoV.data(values) * AoV.mapping(key; color) * AoV.geoshape(geo; geoshape_kw...) *
+           AoV.visual(; stroke, strokeWidth) *
+           AoV.config(height = height, scales = AoV.scales(Color = color_scale),
+                      config = Dict("legend" => Dict("orient" => "bottom", "titleLimit" => 0,
+                                                     "gradientLength" => 260)),
+                      encoding = Dict("tooltip" => tooltip)) * POINTER * GERMAN
+end
+
+"""
+    zoom_links(entries; target, label, class="region-explorer-zoom")
+
+In-place zoom controls for a map: one `hx-get` link per entry, swapping the
+entry's `url` into `target`. Each entry is a named tuple
+`(; key, text, url, table=nothing, q=nothing)`; with `table`, the link also
+sets that table's search to `q` (`""` clears it). Links carry
+`data-region-zoom=key`, so a chart click can trigger the same link
+(`chart_click_script` action `zoom`). They are plain `hx-get` links, so a
+`record!` static export rewrites them to the recorded fragments.
+"""
+function zoom_links(entries; target, label, class = "region-explorer-zoom")
+    links = Any[]
+    for (i, e) in enumerate(entries)
+        i > 1 && push!(links, " · ")
+        attrs = (; href = "#", hx_get = e.url, hx_target = target, hx_swap = "innerHTML",
+                 data_region_zoom = e.key, onclick = "event.preventDefault()")
+        if get(e, :table, nothing) !== nothing
+            attrs = merge(attrs, (; data_region_action = "{\"table\":" * _js_string(e.table) *
+                ",\"q\":" * _js_string(something(get(e, :q, nothing), "")) * "}"))
+        end
+        push!(links, h.a(e.text; attrs...))
+    end
+    return h.p(class = class)(h.small(label), " ", links...)
+end
+
+# Minimal JSON string literal for the data attribute above.
+_js_string(s) = "\"" * replace(string(s), "\\" => "\\\\", "\"" => "\\\"") * "\""
+
+# --- Chart clicks: update the table in place --------------------------------------
+
+"""
+    chart_click_script(routes; interval_ms=500) -> String
+
+Wire AoV chart clicks to in-page actions; nothing scrolls. `routes` maps a
+chart id to a JS function `function(d){ ... }` that receives the clicked datum
+and returns an action object (or nothing):
+
+- `zoom: key`: click the `zoom_links` link(s) with `data-region-zoom=key`
+  (zoom the map; the link applies its own table search);
+- `table: '#id', q: 'text'`: set that table's search (`htmxoTableSearch`);
+- `open: key`: expand the master row of leaf `key` in place (lazy detail
+  included), within `table` when given.
+
+`window.regionExplorerAct(action)` runs the same actions from a link. The
+script polls `window.AoV.views` to attach listeners (re-wiring views a zoom
+replaced) until AoV has a documented click hook (AoV snag
+`aov-mark-click-h-42ead2bc`).
+"""
+function chart_click_script(routes::AbstractDict; interval_ms = 500)
+    entries = join(["    " * _js_string(k) * ": " * v for (k, v) in routes], ",\n")
+    return """
+(function(){
+  var routes = {
+$(entries)
+  };
+  function esc(s){ return (window.CSS && CSS.escape) ? CSS.escape(String(s)) : String(s); }
+  function openRow(table, key){
+    var sel = 'tr[data-htmxo-leaf="' + esc(key) + '"]';
+    var r = (table && document.querySelector(table + ' ' + sel)) || document.querySelector(sel) ||
+            document.getElementById('row-' + key);
+    if(!r || r.getAttribute('aria-expanded') === 'true') return;
+    var b = r.querySelector('button[aria-controls]'); (b || r).click();
+  }
+  function act(a){
+    if(!a) return;
+    if(a.zoom != null){
+      document.querySelectorAll('[data-region-zoom="' + esc(a.zoom) + '"]').forEach(function(el){ el.click(); });
+    }
+    if(a.table && a.q != null && window.htmxoTableSearch) htmxoTableSearch(a.table, a.q);
+    if(a.open != null) openRow(a.table, a.open);
+  }
+  window.regionExplorerAct = act;
+  document.addEventListener('click', function(e){
+    var el = e.target.closest && e.target.closest('[data-region-action]'); if(!el) return;
+    var a = JSON.parse(el.getAttribute('data-region-action'));
+    a.zoom = null; act(a);
+  });
+  function wire(){
+    var views = window.AoV && window.AoV.views; if(!views) return;
+    Object.keys(routes).forEach(function(id){
+      var v = views[id]; if(!v || v.__regionExplorerWired) return;
+      v.__regionExplorerWired = true;
+      v.addEventListener('click', function(e, item){
+        var d = item && item.datum; if(!d) return;
+        act(routes[id](d));
+      });
+    });
+  }
+  setInterval(wire, $(interval_ms));
+})();
+"""
+end
+
+# --- The explorer table -------------------------------------------------------------
+
+"""
+    Column(label; cell, value=nothing, help=nothing, group=nothing, group_value=nothing)
+
+One column of an `explorer_table`. `cell(row)` renders the row's content (a
+string, a node or a tuple of them); `value(row)` is its numeric sort value
+(`nothing` sorts by the text). `group(g)` renders the column in a group row
+and `group_value(g)` its sort value, where `g = (; name, grouping, path,
+members)`; without `group` the group cell shows "–". `help` explains the
+column in its header (ⓘ).
+"""
+struct Column
+    label::String
+    cell::Function
+    value::Union{Nothing,Function}
+    help::Union{Nothing,String}
+    group::Union{Nothing,Function}
+    group_value::Union{Nothing,Function}
+end
+
+Column(label; cell, value = nothing, help = nothing, group = nothing, group_value = nothing) =
+    Column(label, cell, value, help, group, group_value)
+
+_header(c::Column) = c.help === nothing ? c.label : HTMXObjects.ColumnSpec(c.label; help = c.help)
+_td(content, v) = v === nothing ? h.td(_splat(content)...) : numcell(content, v)
+_cell(c::Column, r) = _td(c.cell(r), c.value === nothing ? nothing : c.value(r))
+_group_cell(c::Column, g) = c.group === nothing ? h.td("–") :
+    _td(c.group(g), c.group_value === nothing ? nothing : c.group_value(g))
+
+# Group callbacks get the group's own name and the grouping it belongs to: a
+# single `group_by` name keeps plain keys, a list names groups by their path.
+function _group_info(k, members, group_by, groupings)
+    if group_by isa AbstractVector
+        path = HTMXObjects.group_path(k)
+        return (; name = last(path), grouping = group_by[length(path)], path, members)
+    end
+    grouping = something(group_by, first(first(groupings)))
+    return (; name = string(k), grouping, path = [string(k)], members)
+end
+
+"""
+    explorer_table(rows; columns, key, id, detail_url=nothing, groupings=nothing,
+                   group_by=nothing, group_by_url=nothing, group_label=g -> (h.strong(g.name),),
+                   texts=table_texts(:de), kw...)
+
+One sortable, searchable master/detail table over `rows`, its columns given
+as `Column`s. With `groupings` (`name => row -> key` pairs, `nothing` for the
+flat view) the rows regroup: group rows show `group_label(g)` in the first
+column and each column's `group(g)`. Leaves open their detail in place from
+`detail_url(row)`, the leaf label being the toggle. Other keywords forward to
+`master_detail_table` (`initially_open`, `search_query`, …).
+"""
+function explorer_table(rows; columns::AbstractVector{Column}, key, id, detail_url = nothing,
+                        groupings = nothing, group_by = nothing, group_by_url = nothing,
+                        group_label = g -> (h.strong(g.name),),
+                        texts = HTMXObjects.table_texts(:de), kw...)
+    headers = Any[_header(c) for c in columns]
+    master = r -> Tuple(_cell(c, r) for c in columns)
+    grouped = groupings === nothing ? (;) : (; groupings, group_by, group_by_url,
+        group_master = (k, ms) -> begin
+            g = _group_info(k, ms, group_by, groupings)
+            (h.td(_splat(group_label(g))...), (_group_cell(c, g) for c in columns[2:end])...)
+        end)
+    return HTMXObjects.master_detail_table(headers, rows; key, master, detail_url, id, texts,
+        searchable = true, detail_toggle = :label, grouped..., kw...)
+end
 
 # --- Glossary / KPI builders ----------------------------------------------------
 
@@ -120,201 +354,13 @@ kpi_tile(label, value, context...; simulated = false, badge_label = "simulierte 
     h.article(h.small(label, simulated ? simulated_badge(badge_label; class = badge_class) : ""),
               h.p(value), h.small(context...))
 
-# --- Click-through: chart marks open table rows --------------------------------
-
-"""
-    click_through_script(routes; open_fn="regionExplorerOpenRow", scroll=false, interval_ms=500)
-
-One delegated script: each registered AoV view gets a click listener that
-expands the target table row in place (lazy detail included). Nothing scrolls
-unless `scroll=true`. `routes` maps a chart id to a JS function body
-`function(d){ ... return rowId; }`. The poll re-wires views that a responsive
-re-embed replaced. This wraps the current polling workaround; a native AoV
-click hook is tracked as a snag.
-"""
-function click_through_script(routes::AbstractDict; open_fn = "regionExplorerOpenRow",
-                              scroll = false, interval_ms = 500)
-    entries = join(["    '" * k * "': " * v for (k, v) in routes], ",\n")
-    scroll_js = scroll ? "    r.scrollIntoView({behavior: 'smooth', block: 'start'});\n" : ""
-    return """
-(function(){
-  var routes = {
-$(entries)
-  };
-  window.$(open_fn) = function(id){
-    var r = document.getElementById(id); if(!r) return;
-    if(r.getAttribute('aria-expanded') !== 'true'){
-      var b = r.querySelector('button[aria-controls]'); (b || r).click();
-    }
-$(scroll_js)  };
-  function wire(){
-    var views = window.AoV && window.AoV.views; if(!views) return;
-    Object.keys(routes).forEach(function(id){
-      var v = views[id]; if(!v || v.__regionExplorerWired) return;
-      v.__regionExplorerWired = true;
-      v.addEventListener('click', function(e, item){
-        var d = item && item.datum; if(!d) return;
-        var row = routes[id](d); if(row) window.$(open_fn)(row);
-      });
-    });
-  }
-  setInterval(wire, $(interval_ms));
-})();
-"""
-end
-
-"""
-    filter_through_script(routes; table, zoom_url=nothing, zoom_target=nothing, interval_ms=500)
-
-Map/chart clicks that update the shown table rows instead of scrolling:
-each route maps a chart id to `function(d){ return {q: 'search text', fokus: 'key'}; }`.
-The click sets the table's search via `htmxoTableSearch` (ancestor text keeps
-the whole Kreis subtree visible) and, when `zoom_url`/`zoom_target` are given,
-re-renders the map zoomed to `fokus` through an in-place HTMX swap. No scrolling.
-"""
-function filter_through_script(routes::AbstractDict; table, zoom_url = nothing,
-                               zoom_target = nothing, interval_ms = 500)
-    entries = join(["    '" * k * "': " * v for (k, v) in routes], ",\n")
-    zoom_js = (zoom_url === nothing || zoom_target === nothing) ? "" : """
-      if(r.fokus && window.htmx){
-        htmx.ajax('GET', '$(zoom_url)?fokus=' + encodeURIComponent(r.fokus),
-                  {target: '$(zoom_target)', swap: 'innerHTML'});
-      }
-"""
-    return """
-(function(){
-  var routes = {
-$(entries)
-  };
-  function wire(){
-    var views = window.AoV && window.AoV.views; if(!views) return;
-    Object.keys(routes).forEach(function(id){
-      var v = views[id]; if(!v || v.__regionExplorerWired) return;
-      v.__regionExplorerWired = true;
-      v.addEventListener('click', function(e, item){
-        var d = item && item.datum; if(!d) return;
-        var r = routes[id](d); if(!r) return;
-        if(r.q && window.htmxoTableSearch) htmxoTableSearch('$(table)', r.q);
-$(zoom_js)      });
-    });
-  }
-  setInterval(wire, $(interval_ms));
-})();
-"""
-end
-
-# --- Levels and the explorer table ----------------------------------------------
-
-"""
-One level of a region hierarchy (e.g. `:kreis` parents, `:kita` children).
-`key(row)` must be unique across the whole tree; `parent(childrow)` returns the
-parent level's key. `headers`/`master` follow `master_detail_table`; `detail_url`
-is a per-row URL (or `nothing`); `groupings` is forwarded for leaf levels.
-"""
-struct Level
-    name::Symbol
-    rows::Any
-    key::Function
-    headers::Any
-    master::Function
-    detail_url::Any
-    detail::Any
-    parent::Any
-    groupings::Any
-    initially_open::Any
-end
-
-function Level(; name::Symbol, rows, key, headers, master, detail_url = nothing,
-               detail = nothing, parent = nothing, groupings = nothing,
-               initially_open = nothing)
-    return Level(name, rows, key, headers, master, detail_url, detail, parent,
-                 groupings, initially_open)
-end
-
-"""
-    explorer_table(levels; id="explorer", texts=table_texts(:de), kw...)
-
-One hierarchical `master_detail_table` over one or two `Level`s. With two
-levels the second level's rows become the first level's children; the child
-level's `headers`/`master` render the child rows (shared columns). Extra
-keywords forward to `master_detail_table` (e.g. `searchable`, `groupings`).
-"""
-struct _Row
-    level::Int
-    row::Any
-    keyval::Any
-end
-
-function explorer_table(levels::AbstractVector; id = "explorer",
-                        texts = HTMXObjects.table_texts(:de), kw...)
-    length(levels) in (1, 2) ||
-        throw(ArgumentError("explorer_table supports one or two levels, got $(length(levels))"))
-    top = levels[1]
-    if length(levels) == 1
-        extra = Dict{Symbol,Any}()
-        top.detail === nothing || (extra[:detail] = top.detail)
-        top.initially_open === nothing || (extra[:initially_open] = top.initially_open)
-        return HTMXObjects.master_detail_table(top.headers, top.rows;
-            key = top.key, master = top.master, detail_url = top.detail_url,
-            id, texts, extra..., kw...)
-    end
-    child = levels[2]
-    child.parent === nothing &&
-        throw(ArgumentError("second level :$(child.name) needs a `parent` function"))
-    parents = [_Row(1, r, top.key(r)) for r in top.rows]
-    children_of = Dict{Any,Vector{_Row}}()
-    for r in child.rows
-        push!(get!(children_of, child.parent(r), _Row[]), _Row(2, r, child.key(r)))
-    end
-    lv = levels
-    extra = Dict{Symbol,Any}()
-    if any(l -> l.detail !== nothing, lv)
-        extra[:detail] = w -> begin
-            f = lv[w.level].detail
-            f === nothing ? nothing : f(w.row)
-        end
-    end
-    return HTMXObjects.master_detail_table(top.headers, parents;
-        key = w -> w.keyval,
-        master = w -> lv[w.level].master(w.row),
-        children = w -> w.level == 1 ? get(children_of, w.keyval, _Row[]) : _Row[],
-        detail_url = w -> begin
-            f = lv[w.level].detail_url
-            f === nothing ? nothing : f(w.row)
-        end,
-        initially_open = w -> begin
-            f = lv[w.level].initially_open
-            f === nothing ? false : (f isa Bool ? f : f(w.row))
-        end,
-        id, texts, extra..., kw...)
-end
-
-"""
-    explorer_map(levels, level_name; color, geo_key=:AGS, height=440, kw...)
-
-Geoshape choropleth for the named level. `color` is an AoV mapping pair such as
-`:share => "Anteil (%)"`. The level must carry `geometry` (GeoJSON dict) via its
-rows' join: pass `geometry=` and `values` (a Tables source with the geo key and
-the coloured column). Clicks are wired separately with `click_through_script`.
-"""
-function explorer_map(level::Level; values, geometry, geo_key = :AGS,
-                      color = nothing, height = 440, stroke = "white",
-                      strokeWidth = 0.75, kw...)
-    color === nothing && throw(ArgumentError("explorer_map needs `color`, e.g. :share => \"Anteil (%)\""))
-    return AlgebraOfVega.data(values) *
-           AlgebraOfVega.mapping(geo_key; color = color) *
-           AlgebraOfVega.geoshape(geometry) *
-           AlgebraOfVega.visual(; stroke, strokeWidth) *
-           AlgebraOfVega.config(; height, kw...)
-end
-
 # --- Page shell -------------------------------------------------------------------
 
 """
-    explorer_page(content; title, nav, base="", assets="assets/vendor", extra_head=[])
+    explorer_page(content; title, head_title=title, nav=[], base="", assets="assets/vendor", extra_head=[])
 
 Pico page shell with deep-link-safe asset paths. `nav` is a vector of
-`(label, href)` pairs rendered as header navigation; `extra_head` carries the
+`label => href` pairs rendered as header navigation; `extra_head` carries the
 app's own head nodes (Vega head, table JS, styles, click script).
 """
 function explorer_page(content; title, head_title = title, nav = Pair[], base = "",
@@ -331,5 +377,3 @@ function explorer_page(content; title, head_title = title, nav = Pair[], base = 
 end
 
 end # module RegionExplorer
-
-
