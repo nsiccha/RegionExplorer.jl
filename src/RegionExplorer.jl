@@ -210,17 +210,8 @@ end
 
 In-place zoom controls for a map: one `hx-get` link per entry, swapping the
 entry's `url` into its `target` (default: the `target` keyword). Each entry is
-a named tuple `(; key, text, url, page, target=nothing, table=nothing, q=nothing, current=false)`.
-
-`page` is the address of the whole page at that level (e.g.
-`base * "/?region=01058"`), which the app's page route renders. The link
-points there and pushes it into the address bar when it zooms, so reload, a
-shared URL, a new tab and Back reach the level, while a click still swaps in
-place. `page = nothing` gives a link that only swaps in place; an entry
-without `page` is an `ArgumentError`. With `table`, the link also sets that
-table's search to `q` (`""` clears it). `current = true` marks the link
-`aria-current` (the level or metric shown).
-
+a named tuple `(; key, text, url, target=nothing, table=nothing, q=nothing)`;
+with `table`, the link also sets that table's search to `q` (`""` clears it).
 Links carry `data-region-zoom=key`, so a chart click can trigger the same link
 (`chart_click_script` action `zoom`). They are plain `hx-get` links, so a
 `record!` static export rewrites them to the recorded fragments. More than
@@ -241,16 +232,9 @@ end
 "One `zoom_links` link on its own, e.g. inside a detail fragment."
 zoom_link(e; target) = _zoom_link(e, target)
 
-# htmx cancels the browser's own navigation on a plain click of an `hx-get`
-# link, so `href` serves the new tab and the reload only.
 function _zoom_link(e, target)
-    haskey(e, :page) || throw(ArgumentError("zoom link entry \"$(e.key)\" has no `page`: give it the " *
-        "address of the page at that level, or `page = nothing` for a link that only swaps in place"))
-    attrs = (; href = something(e.page, "#"), hx_get = e.url,
-             hx_target = something(get(e, :target, nothing), target), hx_swap = "innerHTML",
-             data_region_zoom = e.key)
-    e.page === nothing || (attrs = merge(attrs, (; hx_push_url = e.page)))
-    get(e, :current, false) && (attrs = merge(attrs, (; aria_current = "true")))
+    attrs = (; href = "#", hx_get = e.url, hx_target = something(get(e, :target, nothing), target),
+             hx_swap = "innerHTML", data_region_zoom = e.key, onclick = "event.preventDefault()")
     if get(e, :table, nothing) !== nothing
         attrs = merge(attrs, (; data_region_action = "{\"table\":" * _js_string(e.table) *
             ",\"q\":" * _js_string(something(get(e, :q, nothing), "")) * "}"))
@@ -263,7 +247,7 @@ end
 
 Where the map stands, e.g. Deutschland › Schleswig-Holstein › Neumünster.
 Entries are `zoom_links` entries; all but the last are links that zoom back
-out in place (each with its `page`), the last is the current region.
+out in place, the last is the current region.
 """
 breadcrumb(entries; target) = h.nav(aria_label = "breadcrumb", class = "region-explorer-breadcrumb")(
     h.ul((h.li(i == length(entries) ? h.strong(e.text) : _zoom_link(e, target))
@@ -282,29 +266,21 @@ plot id to a JS function `function(d){ ... }` that receives the clicked mark's
 row (AoV's `aov:click` event, `event.detail.datum`; a map region gives its
 table row) and returns an action object (or nothing):
 
-- `zoom: key`: click the first `zoom_links` link with `data-region-zoom=key`
-  (zoom the map, adding one history entry; the link applies its own table
-  search);
+- `zoom: key`: click the `zoom_links` link(s) with `data-region-zoom=key`
+  (zoom the map; the link applies its own table search);
 - `table: '#id', q: 'text'`: set that table's search (`htmxoTableSearch`);
 - `open: key`: expand the master row of leaf `key` in place (lazy detail
   included), within `table` when given.
 
-`window.regionExplorerAct(action)` runs the same actions from a link. A link's
-table search applies only when the link swaps in place, not when the browser
-opens its page (Ctrl/Cmd-click). The script may sit in the page body: running
-it again (Back restores the body) updates the routes without adding listeners.
+`window.regionExplorerAct(action)` runs the same actions from a link.
 """
 function chart_click_script(routes::AbstractDict)
     entries = join(["    " * _js_string(k) * ": " * v for (k, v) in routes], ",\n")
     return """
 (function(){
-  var installed = window.regionExplorerRoutes;
-  var routes = installed || (window.regionExplorerRoutes = {});
-  var page = {
+  var routes = {
 $(entries)
   };
-  for(var id in page) routes[id] = page[id];
-  if(installed) return;
   function esc(s){ return (window.CSS && CSS.escape) ? CSS.escape(String(s)) : String(s); }
   function openRow(table, key){
     var sel = 'tr[data-htmxo-leaf="' + esc(key) + '"]';
@@ -316,7 +292,7 @@ $(entries)
   function act(a){
     if(!a) return;
     if(a.zoom != null){
-      var z = document.querySelector('[data-region-zoom="' + esc(a.zoom) + '"]'); if(z) z.click();
+      document.querySelectorAll('[data-region-zoom="' + esc(a.zoom) + '"]').forEach(function(el){ el.click(); });
     }
     if(a.table && a.q != null && window.htmxoTableSearch) htmxoTableSearch(a.table, a.q);
     if(a.open != null) openRow(a.table, a.open);
@@ -324,7 +300,6 @@ $(entries)
   window.regionExplorerAct = act;
   document.addEventListener('click', function(e){
     var el = e.target.closest && e.target.closest('[data-region-action]'); if(!el) return;
-    if(el.matches('a[href]:not([href="#"])') && !e.defaultPrevented) return;   // the browser opens the page
     var a = JSON.parse(el.getAttribute('data-region-action'));
     a.zoom = null; act(a);
   });
@@ -427,7 +402,6 @@ const _LAYOUT_CSS = """
 .region-explorer-breadcrumb ul{margin-bottom:.25rem}
 .region-explorer-zoom{font-size:.9rem;line-height:1.6;margin-bottom:.5rem}
 details.region-explorer-zoom summary{font-size:.9rem}
-a[data-region-zoom][aria-current]{font-weight:600}
 .region-explorer-grid{display:grid;grid-template-columns:minmax(220px,var(--region-split)) .6rem minmax(0,1fr);gap:.75rem;align-items:start}
 .region-explorer-map{position:sticky;top:1rem;min-width:0}
 .region-explorer-view{min-width:0}
@@ -441,15 +415,12 @@ a[data-region-zoom][aria-current]{font-weight:600}
 .region-explorer[data-region-layout="ansicht"] .region-explorer-grid{grid-template-columns:minmax(0,1fr)}
 """
 
-# Divider drag (pointer and ←/→), the three layout modes, the remembered split
-# (also on an explorer htmx brings in later: a lazy load, a page Back restores),
+# Divider drag (pointer and ←/→), the three layout modes, the remembered split,
 # and the open tab kept across a zoom: once the swapped-in tabset has settled
 # (its links are live), it opens the tab of the same name when it has one (a
-# lazy tab then loads once). Listeners are added once per document.
+# lazy tab then loads once).
 const _LAYOUT_JS = """
 (function(){
-  if(window.regionExplorerLayout) return;
-  window.regionExplorerLayout = true;
   var KEY = 'region-explorer-layout';
   function load(){ try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch(e){ return {}; } }
   function save(st){ try { localStorage.setItem(KEY, JSON.stringify(st)); } catch(e){} }
@@ -476,11 +447,6 @@ const _LAYOUT_JS = """
   function init(){ document.querySelectorAll('.region-explorer').forEach(apply); }
   document.addEventListener('DOMContentLoaded', init);
   if(document.readyState !== 'loading') init();
-  document.addEventListener('htmx:load', function(e){
-    var el = e.detail.elt; if(!el.querySelectorAll) return;
-    if(el.matches('.region-explorer')) apply(el);
-    el.querySelectorAll('.region-explorer').forEach(apply);
-  });
   document.addEventListener('click', function(e){
     var b = e.target.closest && e.target.closest('[data-region-mode]'); if(!b) return;
     setMode(b.closest('.region-explorer'), b.getAttribute('data-region-mode'), true);
