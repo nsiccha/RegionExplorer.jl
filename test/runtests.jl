@@ -50,16 +50,42 @@ html(x) = sprint(show, "text/html", x)
     @test occursin("aov:click", js) && !occursin("setInterval", js) && !occursin("AoV.views", js)
     # Resolved behaviour: chart clicks never scroll or navigate away.
     @test !occursin("scrollIntoView", js) && !occursin("window.location", js)
-    nav = html(zoom_links([(; key = "kreis-alle", text = "Alle", url = "/karte/alle", table = "#t", q = ""),
-                           (; key = "kreis-01004", text = "Neumünster", url = "/karte/01004")];
+    # A zoom clicks one link (one history entry), a re-run adds no listeners,
+    # and a link's table search waits for its in-place swap.
+    @test occursin("document.querySelector('[data-region-zoom=", js) && !occursin("querySelectorAll('[data-region-zoom", js)
+    @test occursin("window.regionExplorerRoutes", js) && occursin("if(installed) return;", js)
+    @test occursin("e.defaultPrevented", js)
+    nav = html(zoom_links([(; key = "kreis-alle", text = "Alle", url = "/karte/alle", page = "/?region=alle",
+                              table = "#t", q = ""),
+                           (; key = "kreis-01004", text = "Neumünster", url = "/karte/01004", page = "/?region=01004")];
                           target = "#map", label = "Karte zeigt:"))
     # Plain hx-get links: a record! static export rewrites them.
     @test occursin("hx-get=\"/karte/01004\"", nav) && occursin("hx-target=\"#map\"", nav)
     @test occursin("data-region-zoom=\"kreis-01004\"", nav)
     @test occursin("data-region-action", nav) && count("data-region-action", nav) == 1
-    folded = html(zoom_links([(; key = "k$i", text = "K$i", url = "/k/$i") for i in 1:20];
+    folded = html(zoom_links([(; key = "k$i", text = "K$i", url = "/k/$i", page = "/?k=$i") for i in 1:20];
                              target = "#map", label = "Kreis:", collapse_above = 16))
     @test occursin("<details", folded) && occursin("Kreis (20)", folded)
+end
+
+@testset "Addressable zoom links" begin
+    e = (; key = "region-01", text = "Schleswig-Holstein", url = "/region/01?kennzahl=a",
+         page = "/?region=01&kennzahl=a")
+    one = html(zoom_link(e; target = "#r"))
+    # The page address is the href (reload, new tab) and the pushed address (Back);
+    # the swap still loads the fragment.
+    @test occursin("href=\"/?region=01&amp;kennzahl=a\"", one)
+    @test occursin("hx-push-url=\"/?region=01&amp;kennzahl=a\"", one)
+    @test occursin("hx-get=\"/region/01?kennzahl=a\"", one) && occursin("hx-target=\"#r\"", one)
+    @test !occursin("onclick", one) && !occursin("aria-current", one)
+    inplace = html(zoom_link((; key = "kita-K1", text = "Kita A", url = "/ansicht/kita-K1", page = nothing); target = "#v"))
+    @test occursin("href=\"#\"", inplace) && !occursin("hx-push-url", inplace) && occursin("hx-get", inplace)
+    @test occursin("aria-current=\"true\"", html(zoom_link((; e..., current = true); target = "#r")))
+    # refused: an entry names its page address or opts out with `page = nothing`, so no app
+    # silently keeps unaddressable drill-down (decision 19v3e7l, address prong)
+    err = try zoom_link((; key = "region-02", text = "Hamburg", url = "/region/02"); target = "#r"); nothing catch x x end
+    @test err isa ArgumentError && occursin("region-02", err.msg) && occursin("page = nothing", err.msg)
+    @test_throws ArgumentError zoom_links([(; key = "k", text = "K", url = "/k")]; target = "#r", label = "K:")
 end
 
 @testset "Maps" begin
@@ -91,12 +117,15 @@ end
 end
 
 @testset "Layout" begin
-    entries = [(; key = "region-de", text = "Deutschland", url = "/region/de"),
+    # The current region (last) is no link, so it needs no page address.
+    entries = [(; key = "region-de", text = "Deutschland", url = "/region/de", page = "/?region=de"),
                (; key = "region-01", text = "Schleswig-Holstein", url = "/region/01")]
     crumbs = html(breadcrumb(entries; target = "#r"))
     @test occursin("hx-get=\"/region/de\"", crumbs) && !occursin("hx-get=\"/region/01\"", crumbs)
+    @test occursin("hx-push-url=\"/?region=de\"", crumbs)
     @test occursin("<strong>Schleswig-Holstein</strong>", crumbs)
-    one = html(zoom_link((; key = "kita-K1", text = "Kita A", url = "/ansicht/kita-K1", target = "#view"); target = "#r"))
+    one = html(zoom_link((; key = "kita-K1", text = "Kita A", url = "/ansicht/kita-K1", page = nothing,
+                          target = "#view"); target = "#r"))
     @test occursin("hx-target=\"#view\"", one)   # an entry's own target wins
     body = region_body(h.p("map"), h.p("view"); nav = (h.p("nav"),), view_id = "v")
     page = html(explorer_layout(body; id = "r"))
@@ -104,6 +133,7 @@ end
     @test occursin("Nur Karte", page) && occursin("Nur Ansicht", page) && occursin("role=\"separator\"", page)
     assets = html(h.div(explorer_assets()...))
     @test occursin("--region-split", assets) && occursin("localStorage", assets) && occursin("htmx:afterSettle", assets)
+    @test occursin("window.regionExplorerLayout", assets) && occursin("htmx:load", assets)
     vl = AlgebraOfVega.to_vegalite(ranking((district = ["A", "B"], share = [10.0, 30.0], key = ["a", "b"]);
                                            label = :district, value = :share, xlabel = "Anteil", ylabel = "Kreis"))
     @test vl["encoding"]["y"]["sort"] == ["B", "A"]   # highest first
