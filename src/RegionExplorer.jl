@@ -22,29 +22,26 @@ missingish(x) = ismissing(x) || x === nothing || (x isa AbstractFloat && !isfini
 
 # --- German number formatting ----------------------------------------------
 
-function _group_thousands(s::AbstractString)
-    neg = startswith(s, "-")
-    digits = neg ? s[2:end] : s
+function _group_thousands(digits::AbstractString)
     parts = String[]
     while length(digits) > 3
         pushfirst!(parts, digits[end-2:end])
         digits = digits[1:end-3]
     end
     pushfirst!(parts, digits)
-    return (neg ? "−" : "") * join(parts, ".")
+    return join(parts, ".")
 end
 
 "German decimal: comma separator, thousands grouped with '.', true minus sign."
 function de_number(x; digits = 1)
     missingish(x) && return "–"
-    v = round(Float64(x); digits = digits)
-    s = digits == 0 ? string(round(Int, v)) : string(v)
-    if digits > 0
-        ip, fp = occursin('.', s) ? split(s, '.') : (s, "")
-        fp = rpad(fp, digits, '0')
-        return _group_thousands(ip) * "," * fp
-    end
-    return _group_thousands(s)
+    # Integer digits, not `string(::Float64)`: that writes 1.0e6 from a million
+    # on and 1.0e-5 below 1e-4.
+    d = max(digits, 0)
+    n = round(Int128, abs(round(Float64(x); digits)) * 10^d)
+    ip, fp = divrem(n, Int128(10)^d)
+    minus = x < 0 && n > 0 ? "−" : ""     # no "−0" for a small negative value
+    return minus * _group_thousands(string(ip)) * (d > 0 ? "," * lpad(string(fp), d, '0') : "")
 end
 
 de_int(x) = de_number(x; digits = 0)

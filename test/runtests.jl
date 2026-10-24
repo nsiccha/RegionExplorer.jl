@@ -7,6 +7,13 @@ using AlgebraOfVega
     @test de_number(1234.56; digits = 1) == "1.234,6"
     @test de_number(1234.4; digits = 0) == "1.234"
     @test de_number(-1234.5; digits = 1) == "−1.234,5"
+    # string(::Float64) switches to 1.0e6 notation from a million and below 1e-4
+    @test de_number(15_548_280; digits = 1) == "15.548.280,0"
+    @test de_number(2.3e9; digits = 1) == "2.300.000.000,0"
+    @test de_number(-2.3e9; digits = 2) == "−2.300.000.000,00"
+    @test de_number(999_999.95; digits = 1) == "1.000.000,0"
+    @test de_number(1e-5; digits = 6) == "0,000010"
+    @test de_number(-0.04; digits = 1) == "0,0"
     @test de_number(missing) == "–"
     @test de_number(nothing) == "–"
     @test de_int(1859) == "1.859"
