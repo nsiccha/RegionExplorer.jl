@@ -141,6 +141,9 @@ end
     assets = html(h.div(explorer_assets()...))
     @test occursin("--region-split", assets) && occursin("localStorage", assets) && occursin("htmx:afterSettle", assets)
     @test occursin("window.regionExplorerLayout", assets) && occursin("htmx:load", assets)
+    # The grid has its split without the explorer_layout root (a zoom route opened
+    # as a page), so the sticky map stays beside the view instead of over it.
+    @test occursin("var(--region-split,42%)", assets)
     vl = AlgebraOfVega.to_vegalite(ranking((district = ["A", "B"], share = [10.0, 30.0], key = ["a", "b"]);
                                            label = :district, value = :share, xlabel = "Anteil", ylabel = "Kreis"))
     @test vl["encoding"]["y"]["sort"] == ["B", "A"]   # highest first

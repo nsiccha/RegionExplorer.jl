@@ -407,7 +407,10 @@ explorer_layout(body; id, label = "Anzeige:") = h.div(class = "region-explorer",
 One region's content: `nav` (breadcrumb, zoom links) above the map on the left
 and `view` (usually an HTMXObjects `tabset`) on the right, with a divider you
 drag sideways (or move with ←/→). `view_id` is the target for swapping the
-view alone (a Kita picked on the map), leaving the map as it is.
+view alone (a Kita picked on the map), leaving the map as it is. Outside
+`explorer_layout` (a zoom route opened as a page) it keeps the same layout at
+the default split, so the map, which stays in view while the page scrolls,
+never covers the view.
 """
 region_body(map, view; nav = (), view_id = "region-explorer-view") = h.div(class = "region-explorer-region")(
     nav...,
@@ -418,14 +421,13 @@ region_body(map, view; nav = (), view_id = "region-explorer-view") = h.div(class
         h.div(id = view_id, class = "region-explorer-view")(view)))
 
 const _LAYOUT_CSS = """
-.region-explorer{--region-split:42%}
 .region-explorer-modes{margin-bottom:.5rem}
 .region-explorer-modes button{padding:.2rem .7rem;font-size:.85rem;margin:0 .25rem 0 0;width:auto}
 .region-explorer-breadcrumb ul{margin-bottom:.25rem}
 .region-explorer-zoom{font-size:.9rem;line-height:1.6;margin-bottom:.5rem}
 details.region-explorer-zoom summary{font-size:.9rem}
 a[data-region-zoom][aria-current]{font-weight:600}
-.region-explorer-grid{display:grid;grid-template-columns:minmax(220px,var(--region-split)) .6rem minmax(0,1fr);gap:.75rem;align-items:start}
+.region-explorer-grid{display:grid;grid-template-columns:minmax(220px,var(--region-split,42%)) .6rem minmax(0,1fr);gap:.75rem;align-items:start}
 .region-explorer-map{position:sticky;top:1rem;min-width:0}
 .region-explorer-view{min-width:0}
 .region-explorer-divider{align-self:stretch;cursor:col-resize;border-radius:.3rem;background:var(--pico-muted-border-color);min-height:12rem}
@@ -442,7 +444,9 @@ a[data-region-zoom][aria-current]{font-weight:600}
 # (also on an explorer htmx brings in later: a lazy load, a page Back restores),
 # and the open tab kept across a zoom: once the swapped-in tabset has settled
 # (its links are live), it opens the tab of the same name when it has one (a
-# lazy tab then loads once). Listeners are added once per document.
+# lazy tab then loads once). Listeners are added once per document. A
+# `region_body` without its `explorer_layout` (a zoom route opened as a page)
+# keeps a dragged split on its own grid.
 const _LAYOUT_JS = """
 (function(){
   if(window.regionExplorerLayout) return;
@@ -484,7 +488,7 @@ const _LAYOUT_JS = """
   });
   document.addEventListener('pointerdown', function(e){
     var dv = e.target.closest && e.target.closest('.region-explorer-divider'); if(!dv) return;
-    var root = dv.closest('.region-explorer'), grid = dv.closest('.region-explorer-grid');
+    var grid = dv.closest('.region-explorer-grid'), root = dv.closest('.region-explorer') || grid;
     e.preventDefault(); dv.classList.add('dragging');
     function move(ev){ var r = grid.getBoundingClientRect(); setSplit(root, 100 * (ev.clientX - r.left) / r.width); }
     function up(){ dv.classList.remove('dragging'); document.removeEventListener('pointermove', move);
@@ -495,7 +499,7 @@ const _LAYOUT_JS = """
     var dv = e.target.closest && e.target.closest('.region-explorer-divider'); if(!dv) return;
     if(e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
     e.preventDefault();
-    var root = dv.closest('.region-explorer'), st = load();
+    var root = dv.closest('.region-explorer') || dv.closest('.region-explorer-grid'), st = load();
     setSplit(root, (st.split || 42) + (e.key === 'ArrowLeft' ? -5 : 5)); refit();
   });
   var openTab = null;
