@@ -133,6 +133,40 @@ end
     @test_throws ArgumentError zoom_links([(; key = "k", text = "K", url = "/k")]; target = "#r", label = "K:")
 end
 
+@testset "Switch pills" begin
+    entry(m; kw...) = (; key = "m-$m", text = uppercase(m), url = "/region/11?measure=$m",
+                       page = "/?region=11&measure=$m", kw...)
+    sw = html(switch_pills([entry("a"; current = true), entry("b"), entry("c"; page = nothing)];
+                           target = "#r", label = "Kartenwert:"))
+    @test occursin("class=\"region-explorer-switch\"", sw) && occursin("<small>Kartenwert:</small>", sw)
+    # The shown view is a marked pill that is no link; the others zoom with their address.
+    @test occursin("<span aria-current=\"true\">A</span>", sw)
+    @test !occursin("hx-get=\"/region/11?measure=a\"", sw) && !occursin("data-region-zoom=\"m-a\"", sw)
+    @test occursin("hx-get=\"/region/11?measure=b\"", sw) && occursin("hx-target=\"#r\"", sw)
+    @test occursin("href=\"/?region=11&amp;measure=b\"", sw) && occursin("hx-push-url=\"/?region=11&amp;measure=b\"", sw)
+    @test occursin("data-region-zoom=\"m-b\"", sw)
+    # `page = nothing` swaps in place only, as for any zoom link.
+    @test occursin("hx-get=\"/region/11?measure=c\"", sw) && count("hx-push-url", sw) == 1
+    @test !occursin(" · ", sw)
+    # The current entry needs no page; an entry's own target wins.
+    cur = html(switch_pills([(; key = "j-2024", text = "2024", url = "/r?jahr=2024", current = true),
+                             entry("b"; target = "#v")]; target = "#r", label = "Stichtag:"))
+    @test occursin("<span aria-current=\"true\">2024</span>", cur) && occursin("hx-target=\"#v\"", cur)
+    # refused: a switch shows exactly one view, one pill marked active
+    # (user direction 19mny0l, mutually exclusive pills)
+    err = try switch_pills([entry("a"; current = true), entry("b"; current = true)]; target = "#r", label = "K:"); nothing catch x x end
+    @test err isa ArgumentError && occursin("more than one", err.msg)
+    # refused: a pill that zooms names its page address (decision 19v3e7l, address prong)
+    @test_throws ArgumentError switch_pills([(; key = "k", text = "K", url = "/k")]; target = "#r", label = "K:")
+    # The pill look is shared with the layout modes and fills the shown view in
+    # the text colour, never Pico's primary blue (user direction 0zg2xyu).
+    css = RegionExplorer._LAYOUT_CSS
+    pill_rules = filter(l -> occursin("region-explorer-switch", l) || occursin("region-explorer-modes", l), split(css, '\n'))
+    @test length(pill_rules) >= 4 && !any(l -> occursin("pico-primary", l), pill_rules)
+    @test occursin("--pico-contrast-background", css) && occursin("span[aria-current]", css) &&
+          occursin("button[aria-pressed=\"true\"]", css)
+end
+
 @testset "Maps" begin
     sq(x0, y0) = [[[x0, y0], [x0 + 1, y0], [x0 + 1, y0 + 1], [x0, y0]]]
     feats = Any[Dict("properties" => Dict("AGS" => "01001"), "geometry" => Dict("type" => "Polygon", "coordinates" => sq(0, 0))),
@@ -176,7 +210,11 @@ end
     page = html(explorer_layout(body; id = "r"))
     @test occursin("id=\"r\"", page) && occursin("id=\"v\"", page)
     @test occursin("Nur Karte", page) && occursin("Nur Ansicht", page) && occursin("role=\"separator\"", page)
+    # The modes are toggle buttons drawn as switch pills: the shown mode is aria-pressed.
+    @test count("aria-pressed=\"true\"", page) == 1 && count("aria-pressed=\"false\"", page) == 2
+    @test !occursin("outline", page)
     assets = html(h.div(explorer_assets()...))
+    @test occursin("setAttribute('aria-pressed'", assets) && !occursin("className", assets)
     @test occursin("--region-split", assets) && occursin("localStorage", assets) && occursin("htmx:afterSettle", assets)
     @test occursin("window.regionExplorerLayout", assets) && occursin("htmx:load", assets)
     # The grid has its split without the explorer_layout root (a zoom route opened
