@@ -37,6 +37,18 @@ reload, a new tab and a Back that htmx cannot restore from its snapshot load
 that address. `page = nothing` keeps a link that only swaps in place; an entry
 without `page` is an error.
 
+### Large numbers in German
+
+`de_compact` writes a large count with a German abbreviation, never an SI
+prefix: `de_compact(76_200)` is "76 Tsd.", `de_compact(1_682_946)` is
+"1,7 Mio.", `de_compact(2.3e9)` is "2,3 Mrd."; below 10.000 (`from`) a number
+stays whole ("9.870"). It keeps two significant digits (`sigdigits`) but never
+cuts the unit's whole part ("263 Tsd."). An estimate passes its uncertainty
+instead, and the last digit is that uncertainty's decade:
+`de_compact(76_200; sd = 11_000)` is "80 Tsd.". `de_compact_interval(lo, hi)`
+writes the unit once, "60–103 Tsd.", "0,9–1,2 Mio.". A table cell keeps the
+exact value as its sort key (`numcell(de_compact(x), x)`).
+
 ## Tests
 
 ```sh
