@@ -8,6 +8,8 @@ module RegionExplorer
 
 using HTMXObjects
 import AlgebraOfVega as AoV
+import GeoInterface as GI
+import GeometryOps as GO
 
 export missingish, de_number, de_int, de_percent, de_signed_percent,
     de_compact, de_compact_interval, url_base, assets_prefix, risk_level, risk_inline, risk_badge, numcell,
@@ -190,13 +192,23 @@ captioned(spec, id; title, short, long, texts = AoV.plot_texts(:de), kw...) =
 # --- Maps -----------------------------------------------------------------------
 
 """
-    merge_features_by_key(features, key) -> Vector
+    merge_features_by_key(features, key; dissolve = false) -> Vector
 
-One MultiPolygon feature per `properties[key]`: boundary files (VG250) split
-some regions into several features, while the map draws one geometry per
-table row.
+One MultiPolygon feature per `properties[key]`, with the properties of the
+key's first feature: boundary files (VG250) split some regions into several
+features, while the map draws one geometry per table row.
+
+`dissolve = true` draws each key as the union of its parts: the map of a
+coarser level built from a finer one (Bezirke from Ortsteile, Länder from
+Kreise). Borders between parts disappear, so the map, its hover and a
+selected region's outline show only the coarser level's borders; an area no
+part covers stays a hole, and separate pieces (islands, exclaves) stay
+separate polygons. Outer rings come out counter-clockwise and holes
+clockwise (RFC 7946). The union is GeometryOps' exact OverlayNG overlay: the
+parts need not share their border vertices, and the coordinates may be in
+any planar system (longitude/latitude or UTM metres).
 """
-function merge_features_by_key(features, key)
+function merge_features_by_key(features, key; dissolve = false)
     props_by_key = Dict{String,Any}()
     coords_by_key = Dict{String,Vector{Any}}()
     order = String[]
@@ -224,9 +236,38 @@ function merge_features_by_key(features, key)
         push!(merged, Dict{String,Any}(
             "type" => "Feature", "properties" => props_by_key[k],
             "geometry" => Dict{String,Any}("type" => "MultiPolygon",
-                                           "coordinates" => coords_by_key[k])))
+                                           "coordinates" => dissolve ? _dissolve(coords_by_key[k]) :
+                                                                       coords_by_key[k])))
     end
     return merged
+end
+
+# The union of GeoJSON polygon coordinates, as GeoJSON MultiPolygon coordinates.
+# GeometryOps has no union of many polygons, so pairs are merged level by level;
+# `target` keeps the areal part where two parts touch along a line, and its
+# default Foster-Hormann clipping fails on shared borders, so OverlayNG is named.
+function _dissolve(polygons)
+    parts = Any[_gi_polygon(p) for p in polygons]
+    isempty(parts) && return Any[]
+    while length(parts) > 1
+        parts = Any[i < length(parts) ? GI.MultiPolygon(GO.union(GO.OverlayNG(), parts[i], parts[i+1];
+                                                                 target = GI.PolygonTrait())) : parts[i]
+                    for i in 1:2:length(parts)]
+    end
+    whole = only(parts)
+    polys = GI.geomtrait(whole) isa GI.PolygonTrait ? [whole] : collect(GI.getgeom(whole))
+    return Any[Any[_geojson_ring(r, i == 1) for (i, r) in enumerate(GI.getring(p))] for p in polys]
+end
+
+_closed(ring) = first(ring) == last(ring) ? ring : vcat(ring, [first(ring)])
+_gi_polygon(rings) = GI.Polygon([GI.LinearRing([(Float64(q[1]), Float64(q[2])) for q in _closed(r)]) for r in rings])
+
+# A closed ring as GeoJSON positions, counter-clockwise when `outer`, else clockwise.
+function _geojson_ring(ring, outer)
+    pts = Any[Any[Float64(GI.x(q)), Float64(GI.y(q))] for q in GI.getpoint(ring)]
+    pts = _closed(pts)
+    twice_area = sum(pts[i][1] * pts[i+1][2] - pts[i+1][1] * pts[i][2] for i in 1:length(pts)-1)
+    return (twice_area > 0) == outer ? pts : reverse(pts)
 end
 
 "The features whose `properties[key]` is in `keep`: the geometry of a zoomed map."

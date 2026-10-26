@@ -59,6 +59,25 @@ most one entry is current. The pills wrap in a narrow map column, and the
 layout's "Anzeige:" modes look the same. The styles come with
 `explorer_assets()`.
 
+### A coarser level's map from a finer one
+
+`merge_features_by_key(features, key)` gives one MultiPolygon feature per
+key, keeping every part as it is (VG250 splits some regions into several
+features). When only the finest level has a boundary file, `dissolve = true`
+draws each key as the union of its parts, so a Bezirk built from its Ortsteile
+shows only its own border:
+
+```julia
+bezirke = merge_features_by_key(ortsteile["features"], "bezirk"; dissolve = true)
+```
+
+Borders between parts disappear; an area no part covers stays a hole; islands
+and exclaves stay separate polygons. The union is GeometryOps' exact OverlayNG
+overlay, so the parts need not share their border vertices, and any planar
+coordinates work. It belongs in the data build (all German Länder from the 433
+VG250 Kreise take a few seconds): write the result to the level's GeoJSON file
+rather than dissolving per request.
+
 ### Large numbers in German
 
 `de_compact` writes a large count with a German abbreviation, never an SI
