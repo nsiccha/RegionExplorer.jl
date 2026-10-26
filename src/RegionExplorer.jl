@@ -12,7 +12,7 @@ import AlgebraOfVega as AoV
 export missingish, de_number, de_int, de_percent, de_signed_percent,
     de_compact, de_compact_interval, url_base, assets_prefix, risk_level, risk_inline, risk_badge, numcell,
     simulated_badge, GERMAN, POINTER, captioned, merge_features_by_key,
-    geo_subset, choropleth, ranking, Column, explorer_table, zoom_links, zoom_link, breadcrumb,
+    geo_subset, choropleth, ranking, Column, explorer_table, zoom_links, zoom_link, switch_pills, breadcrumb,
     chart_click_script, explorer_layout, region_body, explorer_assets,
     glossary, kpi_tile, explorer_page
 
@@ -307,6 +307,28 @@ end
 "One `zoom_links` link on its own, e.g. inside a detail fragment."
 zoom_link(e; target) = _zoom_link(e, target)
 
+"""
+    switch_pills(entries; target, label, class="region-explorer-switch")
+
+A switch among a few mutually exclusive views of a region (a measure, a map
+level, a year, a section): `label`, then one pill per entry. Entries are
+`zoom_links` entries. The one with `current = true` is the view shown: a
+filled pill that is no link (`aria-current`), so it needs no `page`. Every
+other pill is a zoom link, so a pick swaps in place and pushes its `page`
+like any zoom (`page = nothing` swaps only). An entry's `url` and `page`
+keep what the other switches show and change only what this one switches.
+At most one entry is current. The pills wrap in a narrow column.
+"""
+function switch_pills(entries; target, label, class = "region-explorer-switch")
+    count(e -> get(e, :current, false), entries) <= 1 || throw(ArgumentError(
+        "switch_pills \"$label\": more than one entry has `current = true`; a switch shows one view"))
+    pills = Any[]
+    for e in entries
+        push!(pills, " ", get(e, :current, false) ? h.span(e.text; aria_current = "true") : _zoom_link(e, target))
+    end
+    return h.p(class = class)(h.small(label), pills...)
+end
+
 # htmx cancels the browser's own navigation on a plain click of an `hx-get`
 # link, so `href` serves the new tab and the reload only.
 function _zoom_link(e, target)
@@ -459,14 +481,14 @@ const _LAYOUT_MODES = ("karte" => "Nur Karte", "beides" => "Karte und Ansicht", 
 """
     explorer_layout(body; id, label="Anzeige:")
 
-The persistent frame of a region explorer: three buttons to show only the
-map, both, or only the view, and the zoom target `id` holding `body`
-(`region_body`). The split and the mode are remembered per browser; a zoom
-swaps the body only, so they survive it.
+The persistent frame of a region explorer: three toggle buttons, drawn as
+`switch_pills`, to show only the map, both, or only the view, and the zoom
+target `id` holding `body` (`region_body`). The split and the mode are
+remembered per browser; a zoom swaps the body only, so they survive it.
 """
 explorer_layout(body; id, label = "Anzeige:") = h.div(class = "region-explorer", data_region_layout = "beides")(
     h.p(class = "region-explorer-modes")(h.small(label), " ",
-        (h.button(text; type = "button", class = mode == "beides" ? "outline contrast" : "outline secondary",
+        (h.button(text; type = "button", aria_pressed = mode == "beides" ? "true" : "false",
                   data_region_mode = mode) for (mode, text) in _LAYOUT_MODES)...),
     h.div(; id, class = "region-explorer-body")(body))
 
@@ -489,9 +511,16 @@ region_body(map, view; nav = (), view_id = "region-explorer-view") = h.div(class
               aria_label = "Breite von Karte und Ansicht", tabindex = "0"),
         h.div(id = view_id, class = "region-explorer-view")(view)))
 
+# The layout modes and `switch_pills` share one pill look. The shown view is
+# filled in the text colour (Pico's contrast tokens, which Pico does not rewrite
+# on a button), never in Pico's primary blue (user direction 0zg2xyu).
 const _LAYOUT_CSS = """
-.region-explorer-modes{margin-bottom:.5rem}
-.region-explorer-modes button{padding:.2rem .7rem;font-size:.85rem;margin:0 .25rem 0 0;width:auto}
+p:is(.region-explorer-modes,.region-explorer-switch){display:flex;flex-wrap:wrap;align-items:center;gap:.3rem;margin-bottom:.5rem}
+p:is(.region-explorer-modes,.region-explorer-switch)>small{margin-right:.2rem}
+p.region-explorer-modes>button,p.region-explorer-switch>:is(a,span){display:inline-block;width:auto;margin:0;padding:.1rem .7rem;border:1px solid var(--pico-muted-border-color);border-radius:1rem;background:transparent;color:inherit;font-size:.85rem;font-weight:400;line-height:1.5;text-decoration:none;box-shadow:none;outline:none}
+p.region-explorer-modes>button:is(:hover,:focus-visible),p.region-explorer-switch>a:is(:hover,:focus-visible){border-color:var(--pico-contrast);box-shadow:none}
+p.region-explorer-modes>button:focus-visible,p.region-explorer-switch>a:focus-visible{outline:2px solid var(--pico-contrast);outline-offset:2px}
+p.region-explorer-modes>button[aria-pressed="true"],p.region-explorer-switch>span[aria-current]{background:var(--pico-contrast-background);border-color:var(--pico-contrast-background);color:var(--pico-contrast-inverse);font-weight:600}
 .region-explorer-breadcrumb ul{margin-bottom:.25rem}
 .region-explorer-zoom{font-size:.9rem;line-height:1.6;margin-bottom:.5rem}
 details.region-explorer-zoom summary{font-size:.9rem}
@@ -532,9 +561,7 @@ const _LAYOUT_JS = """
   function setMode(root, mode, persist){
     root.setAttribute('data-region-layout', mode);
     root.querySelectorAll('[data-region-mode]').forEach(function(b){
-      var on = b.getAttribute('data-region-mode') === mode;
-      b.className = on ? 'outline contrast' : 'outline secondary';
-      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      b.setAttribute('aria-pressed', b.getAttribute('data-region-mode') === mode ? 'true' : 'false');
     });
     if(persist){ var st = load(); st.mode = mode; save(st); refit(); }
   }

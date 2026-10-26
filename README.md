@@ -4,7 +4,7 @@ The reusable core of a "region map + drill-down table" dashboard built on
 HTMXObjects.jl and AlgebraOfVega.jl: German number formatting, captioned
 charts, choropleth maps that zoom in place, rankings, one regroupable
 master/detail table driven by column definitions (`Column`, `explorer_table`),
-zoom links and breadcrumbs, chart clicks that update the table, the
+zoom links, switch pills and breadcrumbs, chart clicks that update the table, the
 map-left/view-right layout shell (`explorer_layout`, `region_body`,
 `explorer_assets`, `explorer_page`), and proxy-safe URL helpers (`url_base`,
 `assets_prefix`). An app supplies the data, the columns and the explanations.
@@ -36,6 +36,28 @@ The app's page route renders the whole explorer at the level its query names
 reload, a new tab and a Back that htmx cannot restore from its snapshot load
 that address. `page = nothing` keeps a link that only swaps in place; an entry
 without `page` is an error.
+
+### A switch is a row of pills
+
+What a level shows (a measure, a map level, a year, a section) is picked with
+`switch_pills`: a small label, then one pill per option, the shown one filled.
+Its entries are zoom link entries, so a pick swaps in place and has its page
+address like any zoom. Each entry keeps what the other switches show in its
+`url` and `page`:
+
+```julia
+switch_pills([(; key = "m-" * m, text = label,
+                 url  = base * "/region/" * key * "?measure=" * m,
+                 page = base * "/?region=" * key * "&measure=" * m,
+                 current = m == measure)
+              for (m, label) in MEASURES];
+             target = "#app-region", label = "Kartenwert:")
+```
+
+The shown option (`current = true`) is not a link, so it needs no `page`; at
+most one entry is current. The pills wrap in a narrow map column, and the
+layout's "Anzeige:" modes look the same. The styles come with
+`explorer_assets()`.
 
 ### Large numbers in German
 
