@@ -10,7 +10,7 @@ using HTMXObjects
 import AlgebraOfVega as AoV
 
 export missingish, de_number, de_int, de_percent, de_signed_percent,
-    url_base, assets_prefix, risk_level, risk_inline, risk_badge, numcell,
+    de_compact, de_compact_interval, url_base, assets_prefix, risk_level, risk_inline, risk_badge, numcell,
     simulated_badge, GERMAN, POINTER, captioned, merge_features_by_key,
     geo_subset, choropleth, ranking, Column, explorer_table, zoom_links, zoom_link, breadcrumb,
     chart_click_script, explorer_layout, region_body, explorer_assets,
@@ -48,6 +48,75 @@ de_int(x) = de_number(x; digits = 0)
 de_percent(x; digits = 0) = missingish(x) ? "–" : de_number(100 * Float64(x); digits) * " %"
 de_signed_percent(x; digits = 0) = missingish(x) ? "–" :
     (x > 0 ? "+" : "") * de_percent(x; digits)
+
+# --- Compact German numbers: 76 Tsd., 1,7 Mio., 2,3 Mrd. ----------------------
+
+const _COMPACT_UNITS = ((9, "Mrd."), (6, "Mio."), (3, "Tsd."))
+
+# The power of ten and abbreviation a magnitude is written in: the largest
+# unit it reaches, none below `from`.
+function _compact_unit(a, from)
+    a >= from || return 0, ""
+    for (e, name) in _COMPACT_UNITS
+        a >= 10.0^e && return e, name
+    end
+    return 0, ""
+end
+
+# Decimals of the unit 10^e to round at (negative: left of the point). With an
+# uncertainty `sd`, its decade; otherwise `sigdigits` significant digits of
+# `a`, but never inside the unit's whole part. Never finer than whole units.
+function _compact_digits(a, e, sd, sigdigits)
+    missingish(sd) || sd <= 0 || return e - max(floor(Int, log10(sd)), 0)
+    whole = 1
+    while a >= 10.0^(e + whole)
+        whole += 1
+    end
+    return min(max(sigdigits - whole, 0), e)
+end
+
+# Unit and rounding for magnitude `a`, the unit picked again when rounding
+# reaches the next one: 999.700 is "1,0 Mio.", not "1.000 Tsd.".
+function _compact_scale(a, sd, sigdigits, from)
+    sigdigits >= 1 || throw(ArgumentError("sigdigits must be at least 1, got $sigdigits"))
+    e, name = _compact_unit(a, from)
+    d = _compact_digits(a, e, sd, sigdigits)
+    r = round(a / 10.0^e; digits = d) * 10.0^e
+    e2, name2 = _compact_unit(r, from)
+    return e2 == e ? (e, name, d) : (e2, name2, _compact_digits(r, e2, sd, sigdigits))
+end
+
+_compact_text(x, e, d) = de_number(Float64(x) / 10.0^e; digits = d)
+_with_unit(s, name) = isempty(name) ? s : s * " " * name
+
+"""
+    de_compact(x; sd = nothing, sigdigits = 2, from = 10_000)
+
+`x` in German, abbreviated from `from` on with Tsd., Mio. or Mrd.: "76 Tsd.",
+"263 Tsd.", "1,7 Mio.", "2,3 Mrd."; below `from` a whole number ("9.870").
+With an uncertainty `sd` the last digit is its decade (76.200 ± 11.000 is
+"80 Tsd."); without one (`nothing`, missing or ≤ 0), `sigdigits` significant
+digits, never cutting the unit's whole part. Never finer than whole units: for
+counts and other whole-unit quantities (`de_number` writes fractions).
+"""
+function de_compact(x; sd = nothing, sigdigits = 2, from = 10_000)
+    missingish(x) && return "–"
+    e, name, d = _compact_scale(abs(Float64(x)), sd, sigdigits, from)
+    return _with_unit(_compact_text(x, e, d), name)
+end
+
+"""
+    de_compact_interval(lo, hi; sd = nothing, sigdigits = 2, from = 10_000)
+
+An interval written like `de_compact`, the unit once: both bounds in the larger
+bound's unit and rounded at the same place, "60–103 Tsd.", "0,9–1,2 Mio.",
+"850–1.200".
+"""
+function de_compact_interval(lo, hi; sd = nothing, sigdigits = 2, from = 10_000)
+    (missingish(lo) || missingish(hi)) && return "–"
+    e, name, d = _compact_scale(max(abs(Float64(lo)), abs(Float64(hi))), sd, sigdigits, from)
+    return _with_unit(_compact_text(lo, e, d) * "–" * _compact_text(hi, e, d), name)
+end
 
 # --- URL helpers (proxy-safe) -----------------------------------------------
 

@@ -25,6 +25,44 @@ using AlgebraOfVega
     @test !missingish(0.0)
 end
 
+@testset "Compact German numbers" begin
+    # two significant digits, never cutting the unit's whole part; whole numbers below 10.000
+    @test de_compact(76_200) == "76 Tsd."
+    @test de_compact(263_456) == "263 Tsd."
+    @test de_compact(12_345) == "12 Tsd."
+    @test de_compact(1_682_946) == "1,7 Mio."
+    @test de_compact(2.3e9) == "2,3 Mrd."
+    @test de_compact(1.5e12) == "1.500 Mrd."
+    @test de_compact(9_870) == "9.870"
+    @test de_compact(5) == "5"
+    @test de_compact(0) == "0"
+    @test de_compact(-76_200) == "−76 Tsd."
+    @test de_compact(missing) == "–"
+    @test de_compact(NaN) == "–"
+    # rounding that reaches the next unit, or the threshold, writes that unit
+    @test de_compact(999_700) == "1,0 Mio."
+    @test de_compact(999_400) == "999 Tsd."
+    @test de_compact(9_999.6) == "10 Tsd."
+    @test de_compact(1_682_946; sigdigits = 3) == "1,68 Mio."
+    @test de_compact(1_500; from = 1_000) == "1,5 Tsd."
+    @test de_compact(12_345; sigdigits = 9) == "12,345 Tsd."   # never finer than whole units
+    @test_throws ArgumentError de_compact(76_200; sigdigits = 0)
+    # an uncertainty's decade sets the last digit
+    @test de_compact(76_200; sd = 11_000) == "80 Tsd."
+    @test de_compact(76_200; sd = 3_000) == "76 Tsd."
+    @test de_compact(1_682_946; sd = 30_000) == "1,68 Mio."
+    @test de_compact(9_000; sd = 11_000) == "10 Tsd."
+    @test de_compact(76_200; sd = missing) == "76 Tsd."
+    # intervals: the unit once, both bounds rounded at the same place
+    @test de_compact_interval(60_100, 103_000) == "60–103 Tsd."
+    @test de_compact_interval(20_100, 36_700) == "20–37 Tsd."
+    @test de_compact_interval(900_000, 1_200_000) == "0,9–1,2 Mio."
+    @test de_compact_interval(9_000, 12_000) == "9–12 Tsd."
+    @test de_compact_interval(850, 1_200) == "850–1.200"
+    @test de_compact_interval(60_100, 103_000; sd = 11_000) == "60–100 Tsd."
+    @test de_compact_interval(missing, 5) == "–"
+end
+
 @testset "URL helpers" begin
     @test url_base("") == ""
     @test url_base("/p/SQKM") == "/p/SQKM"
