@@ -500,3 +500,5 @@ end
     badge = sprint(show, "text/html", simulated_badge())
     @test occursin("simulierte Daten", badge)
 end
+
+include("changelog.jl")
