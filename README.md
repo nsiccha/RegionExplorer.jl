@@ -107,6 +107,32 @@ column on each region in dark type over a white halo, at the centroid of the
 region's largest polygon (or at `label_at = (:lon, :lat)`), a double name
 broken at its hyphen.
 
+### Geometry by address
+
+Any of a map's geometries can be its address instead of the parsed GeoJSON:
+`geo`, and `context`'s and `outline`'s `geo`. The browser fetches each file
+once, and every page and zoom fragment carries only its rows. An outline by
+address names its regions with rows, as `context` does:
+
+```julia
+choropleth(units, "/geo/zones.geojson"; key = :zone, color = :share => "Anteil (%)",
+           context = (; rows = neighbours, geo = "/geo/bezirke.geojson", key = :bezirk),
+           outline = (; rows = (; bezirk = [selected]), geo = "/geo/bezirke.geojson", key = :bezirk),
+           frame = geo_subset(bezirke, Set([selected]); key = "bezirk"))
+```
+
+Whatever needs coordinates comes from what the app passes, since the server
+never sees the files:
+- `frame`: the region's GeoJSON (only its box enters the spec), or a box of
+  your own with `frame_margin = 0`.
+- `label_at`: `(:lon, :lat)` columns, or a GeoJSON whose centroids place the
+  names.
+
+`labels = (; rows, text, at)` writes the names of another level, such as the
+Bezirke over a map of finer zones; each name carries its own row. On the
+Berlin traffic zones, a Bezirk's fragment is 7–11 KB this way and 278–524 KB
+with its geometry inline.
+
 ### Large numbers in German
 
 `de_compact` writes a large count with a German abbreviation, never an SI
