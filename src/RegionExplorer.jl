@@ -486,14 +486,15 @@ The persistent frame of a region explorer: three toggle buttons, drawn as
 target `id` holding `body` (`region_body`). The split and the mode are
 remembered per browser; a zoom swaps the body only, so they survive it.
 
-`url_params` (HTMXObjects' declaration of the level's address parameter, e.g.
-`url_params(region = key => :key; values = (region = all_keys,))`) and `url`
-(the fragment route that renders a level from that request parameter, e.g.
-`base * "/region"` answering `/region?key=01`) let the address choose the
-level in the browser: when the page opens with another level in its address
-than it was rendered for, the zoom target loads that level. In a static bundle,
-whose page file always holds the level it was exported at, a reload, a new tab
-or a shared link of a deeper level then shows that level.
+`url_params` (HTMXObjects' declaration of the address parameters the zoom
+target shows: the level, e.g. `url_params(region = key => :key; values =
+(region = all_keys,))`, and what a `switch_pills` switches) and `url` (the
+fragment route that renders them from those request parameters, e.g.
+`base * "/region"` answering `/region?key=01`) let the address choose the view
+in the browser: when the page opens with other values in its address than it
+was rendered for, the zoom target loads them. In a static bundle, whose page
+file always holds the view it was exported at, a reload, a new tab or a shared
+link of a deeper level then shows that level.
 """
 function explorer_layout(body; id, label = "Anzeige:", url = nothing, url_params = (;))
     isempty(url_params) == (url === nothing) || throw(ArgumentError("explorer_layout: give `url` and " *

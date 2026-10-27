@@ -50,9 +50,12 @@ RE.explorer_layout(region_body(base, region); id = "app-region",
 
 `url_params` is HTMXObjects' declaration (address parameter `region`, request
 parameter `key`, every level in `values`); `url` is the fragment route that
-renders a level from that request parameter. Point the zoom links' `url` at the
-same route (`base * "/region?key=01058"`), so a bundle holds one fragment file
-per level, and give `export_site` a `file_name` that names every page address
+renders a level from that request parameter. A parameter a switch changes (see
+below) is declared in the same call, `url_params(region = region => :key,
+measure = measure; values = (region = ALL_KEYS, measure = MEASURES))`, and the
+route reads it too. Point the zoom links' and pills' `url` at the same route
+(`base * "/region?key=01058&measure=a"`), so a bundle holds one fragment file
+per view, and give `export_site` a `file_name` that names every page address
 `index.html?region=…`, so the bundle holds one page file.
 
 ### A switch is a row of pills
