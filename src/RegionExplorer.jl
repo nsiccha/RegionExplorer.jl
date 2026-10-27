@@ -427,13 +427,20 @@ end
 # --- The explorer table -------------------------------------------------------------
 
 """
-    Column(label; cell, value=nothing, help=nothing, summary=nothing)
+    Column(label; cell, value=nothing, help=nothing, summary=nothing, sort_keys=())
 
 One column of an `explorer_table`. `cell(row)` renders the row's content (a
 string, a node or a tuple of them); `value(row)` is its numeric sort value
 (`nothing` sorts by the text). `summary` is the column's value in a group row,
 an HTMXObjects `ColumnSummary` (`:sum`, `:mean`, `:ratio`, …) that the browser
 recomputes for every grouping. `help` explains the column in its header (ⓘ).
+
+`sort_keys` gives a cell that combines several quantities (an estimate with its
+interval, `440 Tsd. (410–480 Tsd.)`) several sort orders, picked from a `▾`
+menu in the header: `name => row -> value` pairs, at least two, the first the
+column's default, or HTMXObjects' `interval_sort_keys(est, lo, hi; texts)` for
+the estimate, both bounds and the interval's width. The table writes each
+row's values on its cell, so such a column has no `value`.
 """
 struct Column
     label::String
@@ -441,12 +448,24 @@ struct Column
     value::Union{Nothing,Function}
     help::Union{Nothing,String}
     summary::Union{Nothing,HTMXObjects.ColumnSummary}
+    sort_keys::Vector{Pair{String,Any}}
 end
 
-Column(label; cell, value = nothing, help = nothing, summary = nothing) =
-    Column(label, cell, value, help, summary)
+function Column(label; cell, value = nothing, help = nothing, summary = nothing, sort_keys = ())
+    # HTMXObjects checks the keys (at least two named orders); only a column that has
+    # them needs an HTMXObjects with `sort_keys`.
+    keys = isempty(sort_keys) ? Pair{String,Any}[] : HTMXObjects.ColumnSpec(label; sort_keys).sort_keys
+    any(k -> last(k) === nothing, keys) && throw(ArgumentError(string("Column(", repr(label),
+        "): explorer_table computes each cell's sort values, so every sort key needs its function, ",
+        "`name => row -> value` or `interval_sort_keys(est, lo, hi; texts)`")))
+    isempty(keys) || value === nothing || throw(ArgumentError(string("Column(", repr(label),
+        "): `sort_keys` gives the column's sort values (the first key is its default order); drop `value`")))
+    return Column(label, cell, value, help, summary, keys)
+end
 
-_header(c::Column) = c.help === nothing ? c.label : HTMXObjects.ColumnSpec(c.label; help = c.help)
+_header(c::Column) = c.help === nothing && isempty(c.sort_keys) ? c.label :
+    isempty(c.sort_keys) ? HTMXObjects.ColumnSpec(c.label; help = c.help) :
+    HTMXObjects.ColumnSpec(c.label; help = c.help, sort_keys = c.sort_keys)
 _td(content, v) = v === nothing ? h.td(_splat(content)...) : numcell(content, v)
 _cell(c::Column, r) = _td(c.cell(r), c.value === nothing ? nothing : c.value(r))
 
@@ -479,19 +498,34 @@ end
 const _LAYOUT_MODES = ("karte" => "Nur Karte", "beides" => "Karte und Ansicht", "ansicht" => "Nur Ansicht")
 
 """
-    explorer_layout(body; id, label="Anzeige:")
+    explorer_layout(body; id, label="Anzeige:", url=nothing, url_params=(;))
 
 The persistent frame of a region explorer: three toggle buttons, drawn as
 `switch_pills`, to show only the map, both, or only the view, and the zoom
 target `id` holding `body` (`region_body`). The split and the mode are
 remembered per browser; a zoom swaps the body only, so they survive it, and
 the window stays where it is.
+
+`url_params` (HTMXObjects' declaration of the address parameters the zoom
+target shows: the level, e.g. `url_params(region = key => :key; values =
+(region = all_keys,))`, and what a `switch_pills` switches) and `url` (the
+fragment route that renders them from those request parameters, e.g.
+`base * "/region"` answering `/region?key=01`) let the address choose the view
+in the browser: when the page opens with other values in its address than it
+was rendered for, the zoom target loads them. In a static bundle, whose page
+file always holds the view it was exported at, a reload, a new tab or a shared
+link of a deeper level then shows that level.
 """
-explorer_layout(body; id, label = "Anzeige:") = h.div(class = "region-explorer", data_region_layout = "beides")(
-    h.p(class = "region-explorer-modes")(h.small(label), " ",
-        (h.button(text; type = "button", aria_pressed = mode == "beides" ? "true" : "false",
-                  data_region_mode = mode) for (mode, text) in _LAYOUT_MODES)...),
-    h.div(; id, class = "region-explorer-body")(body))
+function explorer_layout(body; id, label = "Anzeige:", url = nothing, url_params = (;))
+    isempty(url_params) == (url === nothing) || throw(ArgumentError("explorer_layout: give `url` and " *
+        "`url_params` together: the level the address names loads from `url` with the declared parameter"))
+    level = url === nothing ? (;) : (; hx_get = url, hx_trigger = "none", url_params...)
+    return h.div(class = "region-explorer", data_region_layout = "beides")(
+        h.p(class = "region-explorer-modes")(h.small(label), " ",
+            (h.button(text; type = "button", aria_pressed = mode == "beides" ? "true" : "false",
+                      data_region_mode = mode) for (mode, text) in _LAYOUT_MODES)...),
+        h.div(; id, class = "region-explorer-body", level...)(body))
+end
 
 """
     region_body(map, view; nav=(), view_id="region-explorer-view")

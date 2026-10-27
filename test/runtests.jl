@@ -213,6 +213,18 @@ end
     # The modes are toggle buttons drawn as switch pills: the shown mode is aria-pressed.
     @test count("aria-pressed=\"true\"", page) == 1 && count("aria-pressed=\"false\"", page) == 2
     @test !occursin("outline", page)
+    @test !occursin("hx-get", page)   # no declaration: the frame loads nothing
+    # The address names the level: the zoom target loads it from `url` (a static
+    # bundle's page file opened at a deeper level's address).
+    addressed = html(explorer_layout(body; id = "r", url = "/region",
+                                     url_params = url_params(region = "01" => :key; values = (region = ["de", "01"],))))
+    frame = match(r"<div [^>]*id=\"r\"[^>]*>", addressed).match
+    @test occursin("hx-get=\"/region\"", frame) && occursin("hx-trigger=\"none\"", frame)
+    for (k, v) in pairs(url_params(region = "01" => :key; values = (region = ["de", "01"],)))
+        @test occursin(replace(string(k), "_" => "-") * "=", frame)
+    end
+    @test_throws ArgumentError explorer_layout(body; id = "r", url = "/region")
+    @test_throws ArgumentError explorer_layout(body; id = "r", url_params = url_params(region = "01"))
     assets = html(h.div(explorer_assets()...))
     @test occursin("setAttribute('aria-pressed'", assets) && !occursin("className", assets)
     @test occursin("--region-split", assets) && occursin("localStorage", assets) && occursin("htmx:afterSettle", assets)
@@ -254,6 +266,48 @@ end
                                                  detail_url, groupings, group_by = ["Kreis"])))
     flat = html(explorer_table(rows; columns, key = r -> r.id, id = "t-flat", detail_url))
     @test occursin("Kita B", flat) && occursin("–", flat)
+end
+
+@testset "Explorer table: several sort orders for one column" begin
+    DE = table_texts(:de)
+    rows = [(id = "Z1", land = "Berlin", name = "Mitte", mean = 440_000.0, q025 = 410_000.0, q975 = 480_000.0),
+            (id = "Z2", land = "Berlin", name = "Pankow", mean = 76_200.0, q025 = 60_000.0, q975 = 103_000.0),
+            (id = "Z3", land = "Hamburg", name = "Altona", mean = missing, q025 = missing, q975 = missing)]
+    estimate(r) = missingish(r.mean) ? "–" : string(de_compact(r.mean), " (", de_compact_interval(r.q025, r.q975), ")")
+    columns = [Column("Gebiet"; cell = r -> r.name),
+               Column("Beschäftigte"; cell = estimate, help = "Schätzwert mit 95-%-Intervall",
+                      sort_keys = interval_sort_keys(r -> r.mean, r -> r.q025, r -> r.q975; texts = DE),
+                      summary = ColumnSummary(:sum, r -> r.mean; sigdigits = 2))]
+    sort_attr(td) = match(r"data-htmxo-sort-keys=\"[^\"]*\"", html(td)).match
+    for (groupings, group_by) in ((nothing, nothing), (Pair{String,Any}["Land" => (r -> r.land), "Keine" => nothing], "Land"))
+        t = html(explorer_table(rows; columns, key = r -> r.id, id = "t-sortkeys", detail_url = r -> "/z/" * r.id,
+                                groupings, group_by))
+        # The header names the five orders in German, with its help and the ▾ menu.
+        @test occursin(sort_attr(h.th(; sort_values(interval_sort_keys(; texts = DE)...)...)), t)
+        @test occursin("Schätzwert", t) && occursin("Intervallbreite", t)
+        @test occursin("Schätzwert mit 95-%-Intervall", t)
+        # Each leaf's cell carries its five values (estimate, bounds, widths) and shows its text.
+        @test occursin(sort_attr(h.td(; interval_sort_values(440_000.0, 410_000.0, 480_000.0)...)), t)
+        @test occursin(sort_attr(h.td(; interval_sort_values(76_200.0, 60_000.0, 103_000.0)...)), t)
+        @test occursin(sort_attr(h.td(; interval_sort_values(missing, missing, missing)...)), t)
+        @test occursin("440 Tsd. (410–480 Tsd.)", t) && occursin("76 Tsd. (60–103 Tsd.)", t)
+    end
+    # The reader's key comes back through default_sort.
+    t = html(explorer_table(rows; columns, key = r -> r.id, id = "t-sortkey-default", detail_url = r -> "/z/" * r.id,
+                            default_sort = (col = 2, key = "Intervallbreite", dir = :desc)))
+    @test occursin("aria-sort=\"descending\"", t) && occursin("data-htmxo-sort-key=\"3\"", t)
+    # A column without sort_keys keeps one order.
+    plain = html(explorer_table(rows; columns = [Column("Gebiet"; cell = r -> r.name),
+                                                  Column("Mittel"; cell = r -> de_compact(r.mean), value = r -> r.mean)],
+                                key = r -> r.id, id = "t-onekey", detail_url = r -> "/z/" * r.id))
+    @test !occursin("data-htmxo-sort-keys", plain)
+    # refused: `value` would be a second, ignored source of the column's sort values
+    @test_throws ArgumentError Column("B"; cell = estimate, value = r -> r.mean,
+                                      sort_keys = interval_sort_keys(r -> r.mean, r -> r.q025, r -> r.q975))
+    # refused: explorer_table builds the cells, so it must compute the values (names alone sort by text)
+    @test_throws ArgumentError Column("B"; cell = estimate, sort_keys = interval_sort_keys(; texts = DE))
+    # refused by HTMXObjects: a menu of one order
+    @test_throws ArgumentError Column("B"; cell = estimate, sort_keys = ["Schätzwert" => r -> r.mean])
 end
 
 @testset "Builders render" begin
