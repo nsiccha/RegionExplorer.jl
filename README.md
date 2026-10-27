@@ -80,9 +80,9 @@ orders; HTMXObjects' `interval_sort_keys` gives the usual five:
 
 ```julia
 DE = table_texts(:de)
-Column("Beschäftigte"; cell = r -> string(de_compact(r.mean), " (", de_compact_interval(r.q025, r.q975), ")"),
-       help = "Schätzwert mit 95-%-Intervall",
-       sort_keys = interval_sort_keys(r -> r.mean, r -> r.q025, r -> r.q975; texts = DE))
+Column("Beschäftigte"; cell = r -> string(de_compact(r.q50), " (", de_compact_interval(r.q025, r.q975), ")"),
+       help = "Median mit 95-%-Intervall",
+       sort_keys = interval_sort_keys(r -> r.q50, r -> r.q025, r -> r.q975; texts = DE))
 ```
 
 `explorer_table` writes each row's values on its cell, so such a column has no
