@@ -281,6 +281,83 @@ end
     @test_throws ArgumentError choropleth(vals, units; color, labels = :nope)
 end
 
+@testset "Geometry by address" begin
+    lowered(spec) = AlgebraOfVega.JSON.parse(AlgebraOfVega.JSON.json(AlgebraOfVega.to_vegalite(spec)))
+    flat(c) = Float64[x for p in c for x in p]
+    ring(x0, y0, x1, y1) = [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]
+    sq(x0, y0, x1, y1) = Dict{String,Any}("type" => "Polygon", "coordinates" => [ring(x0, y0, x1, y1)])
+    feat(k, g) = Dict{String,Any}("type" => "Feature", "properties" => Dict{String,Any}("AGS" => k), "geometry" => g)
+    fc(fs...) = Dict{String,Any}("type" => "FeatureCollection", "features" => Any[fs...])
+    units = fc(feat("a", sq(13.0, 52.0, 13.5, 52.5)), feat("b", sq(13.5, 52.0, 14.0, 52.5)))
+    level = fc(feat("R", sq(13.0, 52.0, 14.0, 52.5)), feat("N", sq(14.0, 52.0, 15.0, 52.5)))
+    region = geo_subset(level, Set(["R"]))
+    vals = (AGS = ["a", "b"], share = [1.0, 2.0], name = ["Nord-Ost", "Süd"], key = ["k-a", "k-b"])
+    color = :share => "Anteil"
+    neighbours = (AGS = ["N"], name = ["Nachbar"])
+    U, L = "/geo/units.geojson", "/geo/level.geojson"
+    # Where a geoshape layer's shapes come from: the lookup's data source.
+    source(l) = only(t for t in l["transform"] if haskey(t, "lookup"))["from"]["data"]
+    message(f) = try f(); "no error" catch e; e isa ArgumentError ? e.msg : "not an ArgumentError: $e" end
+
+    # A region among its neighbours with every layer's geometry by address: the browser loads each file
+    # once, and the spec carries only rows and the frame box the app passes.
+    vl = lowered(choropleth(vals, U; color, context = (; rows = neighbours, geo = L),
+                            outline = (; rows = (; AGS = ["R"]), geo = L), frame = region))
+    ls = vl["layer"]
+    @test [l["mark"]["type"] for l in ls] == ["geoshape", "geoshape", "geoshape"]
+    @test [get(source(l), "url", nothing) for l in ls] == [L, U, L] && !any(l -> haskey(source(l), "values"), ls)
+    @test ls[3]["mark"]["fill"] === nothing && ls[3]["mark"]["stroke"] == "#c0392b" && ls[3]["encoding"]["tooltip"] === nothing
+    @test ls[3]["data"]["values"] == [Dict("AGS" => "R")]
+    @test all(l -> flat(l["projection"]["fit"]["geometry"]["coordinates"]) ≈ flat(frame_box(region)["geometry"]["coordinates"]), ls)
+    @test all(l -> l["mark"]["clip"] === true, ls)
+    # A box the app computed itself frames exactly with `frame_margin = 0`.
+    box = frame_box(region)
+    own = lowered(choropleth(vals, U; color, context = (neighbours, L), frame = box, frame_margin = 0))
+    @test flat(own["layer"][1]["projection"]["fit"]["geometry"]["coordinates"]) ≈ flat(box["geometry"]["coordinates"])
+
+    # An outline from rows and parsed geometry: `frame = :auto` frames on the outlined regions alone.
+    tab = lowered(choropleth(vals, units; color, context = (neighbours, level), outline = ((; AGS = ["R"]), level)))
+    @test flat(tab["layer"][1]["projection"]["fit"]["geometry"]["coordinates"]) ≈ flat(frame_box(region)["geometry"]["coordinates"])
+    @test tab["layer"][3]["mark"]["fill"] === nothing
+    # Borders of many regions over finer units on the full map (no neighbours, so nothing is framed).
+    borders = lowered(choropleth(vals, U; color, outline = (; rows = (; AGS = ["R", "N"]), geo = L),
+                                 outline_color = "#ffffff", outline_width = 1.6))
+    @test borders["layer"][2]["mark"]["stroke"] == "#ffffff" && borders["layer"][2]["mark"]["strokeWidth"] == 1.6
+    @test all(l -> !haskey(l["projection"], "fit"), borders["layer"])
+    # The outline's join key may be spelled `data_column => geo_property`, like `context`'s.
+    pair = lowered(choropleth(vals, U; color, outline = (; rows = (; region = ["R"]), geo = L, key = :region => :AGS)))
+    @test only(t for t in pair["layer"][2]["transform"] if haskey(t, "lookup"))["from"]["key"] == "properties.AGS"
+
+    # What needs coordinates on the server says what to pass when the geometry is an address.
+    @test occursin("frame", message(() -> choropleth(vals, U; color, context = (neighbours, L))))
+    @test occursin("the outline", message(() -> choropleth(vals, U; color, context = (neighbours, L), outline = ((; AGS = ["R"]), L))))
+    @test occursin("rows", message(() -> choropleth(vals, U; color, outline = L)))
+    @test occursin("label_at", message(() -> choropleth(vals, U; color, labels = :name)))
+    @test_throws ArgumentError choropleth(vals, U; color, outline = (; rows = (; AGS = ["R"]), geo = L, colour = "red"))
+    @test_throws ArgumentError choropleth(vals, U; color, outline = (; geo = L))
+
+    # Names placed from parsed geometry while the map loads it by address: only the points enter the spec.
+    named = lowered(choropleth(vals, U; color, labels = :name, label_at = units))
+    lab = Dict(r["AGS"] => r for r in named["layer"][end]["data"]["values"])
+    @test lab["a"]["label_lon"] ≈ 13.25 && lab["a"]["label_lat"] ≈ 52.25 && lab["a"]["key"] == "k-a"
+    @test !occursin("coordinates", AlgebraOfVega.JSON.json(named))
+
+    # Names of another level (the regions of `level` over the units), from a table of their own: each carries its own row.
+    other = (AGS = ["R", "N"], name = ["Groß-Region", "Nachbar"], ziel = ["z-R", "z-N"], lon = [13.5, 14.5], lat = [52.3, 52.3])
+    cols = lowered(choropleth(vals, U; color, labels = (; rows = other, text = :name, at = (:lon, :lat))))
+    @test [l["mark"]["type"] for l in cols["layer"][end-1:end]] == ["text", "text"]
+    nm = Dict(r["AGS"] => r for r in cols["layer"][end]["data"]["values"])
+    @test nm["R"]["label_text"] == "Groß-\nRegion" && nm["R"]["ziel"] == "z-R" && nm["N"]["label_lon"] == 14.5
+    geoat = lowered(choropleth(vals, U; color, labels = (; rows = other, text = :name, at = level)))
+    gm = Dict(r["AGS"] => r for r in geoat["layer"][end]["data"]["values"])
+    @test gm["R"]["label_lon"] ≈ 13.5 && gm["N"]["label_lon"] ≈ 14.5 && gm["R"]["label_lat"] ≈ 52.25
+    @test occursin("at", message(() -> choropleth(vals, U; color, labels = (; rows = other, text = :name))))
+    @test occursin("label_at", message(() -> choropleth(vals, U; color, labels = (; rows = other, text = :name, at = (:lon, :lat)),
+                                                        label_at = (:lon, :lat))))
+    @test_throws ArgumentError choropleth(vals, U; color, labels = (; rows = other, text = :name, at = nothing))
+    @test_throws ArgumentError choropleth(vals, U; color, labels = (; rows = other, text = :nope, at = (:lon, :lat)))
+end
+
 @testset "Layout" begin
     # The current region (last) is no link, so it needs no page address.
     entries = [(; key = "region-de", text = "Deutschland", url = "/region/de", page = "/?region=de"),
