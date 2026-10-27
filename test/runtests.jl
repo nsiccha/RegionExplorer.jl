@@ -195,6 +195,84 @@ end
     @test occursin("Daten anzeigen", cap) && !occursin("Show data", cap)
 end
 
+@testset "A region among its neighbours" begin
+    lowered(spec) = AlgebraOfVega.JSON.parse(AlgebraOfVega.JSON.json(AlgebraOfVega.to_vegalite(spec)))
+    flat(c) = Float64[x for p in c for x in p]
+    ring(x0, y0, x1, y1) = [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]
+    sq(x0, y0, x1, y1) = Dict{String,Any}("type" => "Polygon", "coordinates" => [ring(x0, y0, x1, y1)])
+    feat(k, g) = Dict{String,Any}("type" => "Feature", "properties" => Dict{String,Any}("AGS" => k), "geometry" => g)
+    fc(fs...) = Dict{String,Any}("type" => "FeatureCollection", "features" => Any[fs...])
+    units = fc(feat("a", sq(13.0, 52.0, 13.5, 52.5)), feat("b", sq(13.5, 52.0, 14.0, 52.5)))
+    level = fc(feat("R", sq(13.0, 52.0, 14.0, 52.5)), feat("N", sq(14.0, 52.0, 15.0, 52.5)))
+    region = geo_subset(level, Set(["R"]))
+    vals = (AGS = ["a", "b"], share = [1.0, 2.0], name = ["Nord-Ost", "Süd"], key = ["k-a", "k-b"])
+    color = :share => "Anteil"
+    neighbours = (AGS = ["N"], name = ["Nachbar"])
+
+    # frame_box: the bounds widened by the same Mercator distance on every side
+    box = frame_box(region; margin = 0.12)["geometry"]["coordinates"]
+    merc(lat) = log(tan(π / 4 + deg2rad(lat) / 2))
+    m = deg2rad(0.12 * 1.0)            # the longer side is the 1° width
+    @test box[1][1] ≈ 13.0 - 0.12 && box[2][1] ≈ 14.0 + 0.12
+    @test merc(52.0) - merc(box[1][2]) ≈ m && merc(box[2][2]) - merc(52.5) ≈ m
+    @test_throws ArgumentError frame_box(fc())
+    @test_throws ArgumentError frame_box(Dict("type" => "Point", "coordinates" => [13.0, 52.0]))
+
+    vl = lowered(choropleth(vals, units; color, tooltip = Any[Dict("field" => "name")],
+                            context = (; rows = neighbours, geo = level, tooltip = Any[Dict("field" => "name")]),
+                            outline = region, labels = :name))
+    ls = vl["layer"]
+    mk = [l["mark"] for l in ls]
+    # Bottom to top: the grey neighbours, the coloured regions, the outline, the names (halo, then type).
+    @test [x["type"] for x in mk] == ["geoshape", "geoshape", "geoshape", "text", "text"]
+    @test mk[1]["fill"] == "#d9d9d9" && !haskey(mk[2], "fill")
+    @test any(t -> get(t, "field", "") == "name", ls[1]["encoding"]["tooltip"])
+    # The outline is unfilled (fill: null), so it never catches the hover and clicks of the regions under it.
+    @test haskey(mk[3], "fill") && mk[3]["fill"] === nothing && mk[3]["stroke"] == "#c0392b"
+    @test ls[3]["encoding"]["tooltip"] === nothing
+    # One projection, fitted to the outline's box, and every layer clipped at the map's edges.
+    @test all(l -> l["projection"] == ls[1]["projection"], ls)
+    @test ls[1]["projection"]["type"] == "mercator" && flat(ls[1]["projection"]["fit"]["geometry"]["coordinates"]) ≈ flat(box)
+    @test all(x -> get(x, "clip", false) === true, mk)
+    # Names: dark type over a white halo, a double name broken at the hyphen, at the region's centroid,
+    # each label carrying its region's row (so hovering or clicking it acts as on the region).
+    @test mk[4]["stroke"] == "#ffffff" && mk[5]["color"] == "#111111" && mk[5]["lineBreak"] == "\n"
+    lab = Dict(r["AGS"] => r for r in ls[5]["data"]["values"])
+    @test lab["a"]["label_text"] == "Nord-\nOst" && lab["a"]["key"] == "k-a"
+    @test lab["a"]["label_lon"] ≈ 13.25 && lab["a"]["label_lat"] ≈ 52.25
+
+    # Without neighbours an outline marks the region on the full map: nothing is fitted or clipped.
+    full = lowered(choropleth(vals, units; color, outline = geo_subset(units, Set(["a"]))))
+    @test full["layer"][2]["mark"]["fill"] === nothing
+    @test all(l -> !haskey(l["projection"], "fit") && !haskey(l["mark"], "clip"), full["layer"])
+    # frame = nothing keeps the neighbours and fits everything; a GeoJSON frame frames on it;
+    # neighbours without an outline frame the coloured regions.
+    nofit = lowered(choropleth(vals, units; color, context = (neighbours, level), outline = region, frame = nothing))
+    @test all(l -> !haskey(l["projection"], "fit"), nofit["layer"])
+    own = lowered(choropleth(vals, units; color, context = (neighbours, level), frame = geo_subset(units, Set(["a"]))))
+    @test flat(own["layer"][1]["projection"]["fit"]["geometry"]["coordinates"]) ≈
+          flat(frame_box(geo_subset(units, Set(["a"])))["geometry"]["coordinates"])
+    auto = lowered(choropleth(vals, units; color, context = (neighbours, level)))
+    @test flat(auto["layer"][1]["projection"]["fit"]["geometry"]["coordinates"]) ≈ flat(frame_box(units)["geometry"]["coordinates"])
+    # A projection the app sets keeps its settings and gains the fit.
+    albers = lowered(choropleth(vals, units; color, context = (neighbours, level), geoshape_kw = (; projection = (; type = "albers", rotate = [0, 0]))))
+    @test all(l -> l["projection"]["type"] == "albers" && l["projection"]["rotate"] == [0, 0] && haskey(l["projection"], "fit"), albers["layer"])
+
+    # A name sits at the centroid of its region's largest polygon, holes left out, or at the app's coordinates.
+    holed = Dict{String,Any}("type" => "MultiPolygon",
+                             "coordinates" => [[ring(10.0, 10.0, 11.0, 11.0)], [ring(0.0, 0.0, 4.0, 4.0), reverse(ring(0.0, 0.0, 2.0, 4.0))]])
+    hl = lowered(choropleth((AGS = ["c"], share = [1.0], name = ["C"]), fc(feat("c", holed)); color, labels = :name))
+    @test hl["layer"][end]["data"]["values"][1]["label_lon"] ≈ 3.0 && hl["layer"][end]["data"]["values"][1]["label_lat"] ≈ 2.0
+    at = lowered(choropleth((AGS = ["a"], share = [1.0], name = ["A"], lon = [13.1], lat = [52.4]), units;
+                            color, labels = :name, label_at = (:lon, :lat)))
+    @test at["layer"][end]["data"]["values"][1]["label_lon"] == 13.1 && at["layer"][end]["data"]["values"][1]["label_lat"] == 52.4
+
+    @test_throws ArgumentError choropleth(vals, units; color, frame = "R")
+    @test_throws ArgumentError choropleth(vals, units; color, context = (; rows = neighbours, geo = level, colour = "grey"))
+    @test_throws ArgumentError choropleth(vals, units; color, context = (; rows = neighbours))
+    @test_throws ArgumentError choropleth(vals, units; color, labels = :nope)
+end
+
 @testset "Layout" begin
     # The current region (last) is no link, so it needs no page address.
     entries = [(; key = "region-de", text = "Deutschland", url = "/region/de", page = "/?region=de"),
