@@ -604,6 +604,21 @@ const _LAYOUT_JS = """
     var root = dv.closest('.region-explorer') || dv.closest('.region-explorer-grid'), st = load();
     setSplit(root, (st.split || 42) + (e.key === 'ArrowLeft' ? -5 : 5)); refit();
   });
+  // A zoom whose answer first shows a progress placeholder (a level computed on
+  // demand) keeps the zoom target at the height of the level it replaces until
+  // the new level is in, or nothing in it is loading any more. Otherwise the
+  // short placeholder pulls the page below the explorer into the window, the
+  // browser keeps that in place, and the arriving level pushes the reader down
+  // by its height.
+  document.addEventListener('htmx:beforeSwap', function(e){
+    var t = e.detail.target;
+    if(t && t.matches && t.matches('.region-explorer-body')) t.style.minHeight = t.offsetHeight + 'px';
+  });
+  document.addEventListener('htmx:afterSettle', function(){
+    document.querySelectorAll('.region-explorer-body').forEach(function(z){
+      if(z.style.minHeight && (z.querySelector('.region-explorer-region') || !z.querySelector('[hx-trigger]'))) z.style.minHeight = '';
+    });
+  });
   var openTab = null;
   function activeTab(el){ var a = el && el.querySelector('.tabset nav a.contrast'); return a ? a.textContent.trim() : null; }
   document.addEventListener('htmx:beforeSwap', function(e){
