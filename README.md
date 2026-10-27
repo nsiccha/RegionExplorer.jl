@@ -37,6 +37,27 @@ reload, a new tab and a Back that htmx cannot restore from its snapshot load
 that address. `page = nothing` keeps a link that only swaps in place; an entry
 without `page` is an error.
 
+A static bundle (HTMXObjects `export_site`) has no server to read the page
+address, so its page file shows the level it was exported at. Declare the level
+parameter on the frame, and the zoom target loads the level the address names
+in the browser, live and in a bundle alike:
+
+```julia
+RE.explorer_layout(region_body(base, region); id = "app-region",
+    url = base * "/region",                                    # @get region(; key::String)
+    url_params = url_params(region = region => :key; values = (region = ALL_KEYS,)))
+```
+
+`url_params` is HTMXObjects' declaration (address parameter `region`, request
+parameter `key`, every level in `values`); `url` is the fragment route that
+renders a level from that request parameter. A parameter a switch changes (see
+below) is declared in the same call, `url_params(region = region => :key,
+measure = measure; values = (region = ALL_KEYS, measure = MEASURES))`, and the
+route reads it too. Point the zoom links' and pills' `url` at the same route
+(`base * "/region?key=01058&measure=a"`), so a bundle holds one fragment file
+per view, and give `export_site` a `file_name` that names every page address
+`index.html?region=…`, so the bundle holds one page file.
+
 ### A switch is a row of pills
 
 What a level shows (a measure, a map level, a year, a section) is picked with
