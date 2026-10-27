@@ -484,7 +484,8 @@ const _LAYOUT_MODES = ("karte" => "Nur Karte", "beides" => "Karte und Ansicht", 
 The persistent frame of a region explorer: three toggle buttons, drawn as
 `switch_pills`, to show only the map, both, or only the view, and the zoom
 target `id` holding `body` (`region_body`). The split and the mode are
-remembered per browser; a zoom swaps the body only, so they survive it.
+remembered per browser; a zoom swaps the body only, so they survive it, and
+the window stays where it is.
 """
 explorer_layout(body; id, label = "Anzeige:") = h.div(class = "region-explorer", data_region_layout = "beides")(
     h.p(class = "region-explorer-modes")(h.small(label), " ",
@@ -514,6 +515,10 @@ region_body(map, view; nav = (), view_id = "region-explorer-view") = h.div(class
 # The layout modes and `switch_pills` share one pill look. The shown view is
 # filled in the text colour (Pico's contrast tokens, which Pico does not rewrite
 # on a button), never in Pico's primary blue (user direction 0zg2xyu).
+# Nothing in the zoom target is a scroll anchor: a map's script in a swapped-in
+# body lays the page out while the new body still sits above the old one, and
+# the browser would scroll down by the new body's height to keep an old row in
+# place.
 const _LAYOUT_CSS = """
 p:is(.region-explorer-modes,.region-explorer-switch){display:flex;flex-wrap:wrap;align-items:center;gap:.3rem;margin-bottom:.5rem}
 p:is(.region-explorer-modes,.region-explorer-switch)>small{margin-right:.2rem}
@@ -525,6 +530,7 @@ p.region-explorer-modes>button[aria-pressed="true"],p.region-explorer-switch>spa
 .region-explorer-zoom{font-size:.9rem;line-height:1.6;margin-bottom:.5rem}
 details.region-explorer-zoom summary{font-size:.9rem}
 a[data-region-zoom][aria-current]{font-weight:600}
+.region-explorer-body{overflow-anchor:none}
 .region-explorer-grid{display:grid;grid-template-columns:minmax(220px,var(--region-split,42%)) .6rem minmax(0,1fr);gap:.75rem;align-items:start}
 .region-explorer-map{position:sticky;top:1rem;min-width:0}
 .region-explorer-view{min-width:0}

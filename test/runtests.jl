@@ -220,7 +220,11 @@ end
     # The grid has its split without the explorer_layout root (a zoom route opened
     # as a page), so the sticky map stays beside the view instead of over it.
     @test occursin("var(--region-split,42%)", assets)
-    vl = AlgebraOfVega.to_vegalite(ranking((district = ["A", "B"], share = [10.0, 30.0], key = ["a", "b"]);
+    # A zoom leaves the window where it is: nothing in the zoom target is a
+    # scroll anchor (snag a-zoom-throws-th-308e7682).
+    @test occursin(".region-explorer-body{overflow-anchor:none}", assets)
+    @test occursin("class=\"region-explorer-body\"", page)
+    vl =AlgebraOfVega.to_vegalite(ranking((district = ["A", "B"], share = [10.0, 30.0], key = ["a", "b"]);
                                            label = :district, value = :share, xlabel = "Anteil", ylabel = "Kreis"))
     @test vl["encoding"]["y"]["sort"] == ["B", "A"]   # highest first
 end
