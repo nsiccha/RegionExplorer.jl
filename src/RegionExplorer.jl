@@ -10,11 +10,12 @@ using HTMXObjects
 import AlgebraOfVega as AoV
 import GeoInterface as GI
 import GeometryOps as GO
+import Tables
 
 export missingish, de_number, de_int, de_percent, de_signed_percent,
     de_compact, de_compact_interval, url_base, assets_prefix, risk_level, risk_inline, risk_badge, numcell,
     simulated_badge, GERMAN, POINTER, captioned, merge_features_by_key,
-    geo_subset, choropleth, ranking, Column, explorer_table, zoom_links, zoom_link, switch_pills, breadcrumb,
+    geo_subset, frame_box, choropleth, ranking, Column, explorer_table, zoom_links, zoom_link, switch_pills, breadcrumb,
     chart_click_script, explorer_layout, region_body, explorer_assets,
     glossary, kpi_tile, explorer_page
 
@@ -274,24 +275,309 @@ end
 geo_subset(geo, keep; key = "AGS") = Dict{String,Any}("type" => "FeatureCollection",
     "features" => Any[f for f in geo["features"] if f["properties"][key] in keep])
 
+# The features of a GeoJSON object: a FeatureCollection, a Feature, a bare
+# geometry or a vector of features.
+_features(g::AbstractVector) = g
+_features(g::AbstractDict) = _features(Val(Symbol(g["type"])), g)
+_features(::Val{:FeatureCollection}, g) = g["features"]
+_features(::Val{:Feature}, g) = Any[g]
+_features(::Val, g) = Any[Dict{String,Any}("type" => "Feature", "properties" => Dict{String,Any}(), "geometry" => g)]
+
+# Every (lon, lat) position of a GeoJSON object, passed to `f`.
+_positions(f, g::AbstractVector) = foreach(x -> _positions(f, x), g)
+_positions(f, g::AbstractDict) = _positions(f, Val(Symbol(g["type"])), g)
+_positions(f, ::Val{:FeatureCollection}, g) = _positions(f, g["features"])
+_positions(f, ::Val{:Feature}, g) = g["geometry"] === nothing ? nothing : _positions(f, g["geometry"])
+_positions(f, ::Val{:GeometryCollection}, g) = _positions(f, g["geometries"])
+_positions(f, ::Val, g) = _coords(f, g["coordinates"])
+_coords(f, c) = isempty(c) ? nothing : first(c) isa Real ? f(Float64(c[1]), Float64(c[2])) : foreach(x -> _coords(f, x), c)
+
+_merc_y(lat) = log(tan(π / 4 + deg2rad(lat) / 2))
+_merc_lat(y) = rad2deg(2 * atan(exp(y)) - π / 2)
+
+"""
+    frame_box(geo; margin = 0.12) -> Feature
+
+A box around the bounds of `geo` (a GeoJSON FeatureCollection, Feature,
+geometry or vector of features), widened on every side by `margin` times its
+longer side in Mercator units (so the margin is the same all round), as a
+GeoJSON MultiPoint Feature of its two corners. A projection fitted to it,
+`(; type = "mercator", fit = frame_box(region))`, shows the region filling the
+map with its surroundings at the edges; `choropleth` frames itself (`frame`).
+"""
+function frame_box(geo; margin = 0.12)
+    x0, x1, y0, y1 = Inf, -Inf, Inf, -Inf
+    _positions(geo) do lon, lat
+        x, y = deg2rad(lon), _merc_y(lat)
+        x0, x1, y0, y1 = min(x0, x), max(x1, x), min(y0, y), max(y1, y)
+    end
+    isfinite(x0) || throw(ArgumentError("frame_box: the geometry has no coordinates"))
+    (x1 > x0 || y1 > y0) || throw(ArgumentError("frame_box: the geometry is a single point, which a map cannot be fitted to"))
+    m = margin * max(x1 - x0, y1 - y0)
+    corner(x, y) = [rad2deg(x), _merc_lat(y)]
+    return Dict{String,Any}("type" => "Feature", "properties" => Dict{String,Any}(),
+        "geometry" => Dict{String,Any}("type" => "MultiPoint",
+                                       "coordinates" => [corner(x0 - m, y0 - m), corner(x1 + m, y1 + m)]))
+end
+
+# A projection fitted to `fit`, keeping the app's projection type and settings.
+_with_fit(p::Union{Symbol,AbstractString}, fit) = (; type = string(p), fit)
+_with_fit(p::NamedTuple, fit) = merge(p, (; fit))
+_with_fit(p::AbstractDict, fit) = merge(Dict{String,Any}(string(k) => v for (k, v) in p), Dict{String,Any}("fit" => fit))
+_with_fit(::Nothing, fit) = (; fit)
+
+# What the map is fitted to. `:auto` frames on the outline (or, without one, on
+# the coloured regions) when neighbours are drawn around them; without
+# neighbours it fits everything drawn, as a plain choropleth does.
+_frame_target(frame::Symbol, geo, context, outline) = frame === :auto ? _auto_frame(geo, context, outline) : _bad_frame(frame)
+_frame_target(::Nothing, geo, context, outline) = nothing
+_frame_target(frame::Union{AbstractDict,AbstractVector}, geo, context, outline) = frame
+_frame_target(frame, geo, context, outline) = _bad_frame(frame)
+_bad_frame(frame) = throw(ArgumentError("choropleth: `frame` is :auto, nothing or a GeoJSON object to fit the map to; got $(repr(frame))"))
+_auto_frame(geo, ::Nothing, ::Nothing) = nothing
+_auto_frame(geo, ::Nothing, outline) = nothing
+_auto_frame(geo, context, ::Nothing) = _measured(geo, "the coloured regions")
+_auto_frame(geo, context, outline) = _measured(outline, "the outline")
+
+# The parsed geometry `frame = :auto` measures. Geometry given by address is
+# loaded by the browser, so its bounds are not known here.
+_measured(g::Union{AbstractDict,AbstractVector}, what) = g
+_measured(o::NamedTuple, what) = _measured_rows(o.geo, o, what)
+_measured_rows(g::AbstractString, o, what) = _measured(g, what)
+_measured_rows(g, o, what) = _keyed_features(g, o.rows, o.key)
+_measured(g::AbstractString, what) = throw(ArgumentError(
+    "choropleth: `frame = :auto` frames the map on $what, whose geometry is given by address ($(repr(g))), " *
+    "so its bounds are not known here. Pass `frame` = the region's GeoJSON (only its box enters the spec) " *
+    "or a box you computed together with `frame_margin = 0`, or `frame = nothing` to fit everything drawn"))
+
+# A keyword given as a NamedTuple: its `required` fields, the optional ones defaulting to `defaults`.
+function _fields(c::NamedTuple, name, required, defaults)
+    absent = setdiff(required, keys(c))
+    isempty(absent) || throw(ArgumentError("choropleth: `$name` needs $(join(required, ", ")); got $(keys(c))"))
+    extra = setdiff(keys(c), (required..., keys(defaults)...))
+    isempty(extra) || throw(ArgumentError("choropleth: `$name` takes $(join((required..., keys(defaults)...), ", ")); got $(Tuple(extra))"))
+    return merge(defaults, c)
+end
+
+# The neighbours drawn in grey: `(rows, geo)` or `(; rows, geo, key, tooltip)`.
+_context(::Nothing, key) = nothing
+_context(c::Tuple{Any,Any}, key) = _context((; rows = c[1], geo = c[2]), key)
+_context(c::NamedTuple, key) = _fields(c, "context", (:rows, :geo), (; key, tooltip = Any[]))
+_context(c, key) = throw(ArgumentError("choropleth: `context` is `(rows, geo)` or `(; rows, geo, key, tooltip)`; got $(typeof(c))"))
+
+# The selected region's border: a GeoJSON object, or, like `context`, `(rows,
+# geo)` or `(; rows, geo, key)`, the rows naming the outlined regions of `geo`.
+_outline(::Nothing, key) = nothing
+_outline(o::Union{AbstractDict,AbstractVector}, key) = o
+_outline(o::Tuple{Any,Any}, key) = _outline((; rows = o[1], geo = o[2]), key)
+_outline(o::NamedTuple, key) = _fields(o, "outline", (:rows, :geo), (; key))
+_outline(o::AbstractString, key) = throw(ArgumentError(
+    "choropleth: an `outline` given by address needs the rows naming the outlined regions: `outline = (; rows, geo = $(repr(o)), key)`"))
+_outline(o, key) = throw(ArgumentError("choropleth: `outline` is a GeoJSON object, `(rows, geo)` or `(; rows, geo, key)`; got $(typeof(o))"))
+
+# A join key is a column name shared by both sides, or `data_column => geo_property`.
+_data_key(k::Pair) = first(k)
+_data_key(k) = k
+_geo_key(k::Pair) = string(last(k))
+_geo_key(k) = string(k)
+
+# The features of `geo` whose key matches a row of `rows`.
+function _keyed_features(geo, rows, key)
+    keep = Set(string(k) for k in Tables.getcolumn(Tables.columns(rows), Symbol(_data_key(key))))
+    gk = _geo_key(key)
+    return Any[f for f in _features(geo) if string(get(f["properties"], gk, nothing)) in keep]
+end
+
+# The regions a table names, their shapes looked up in its `geo` by key (by the
+# browser when `geo` is an address).
+_keyed_shapes(c, proj) = AoV.data(c.rows) * AoV.mapping(_data_key(c.key)) * AoV.geoshape(c.geo; key = c.key, projection = proj)
+
+_context_layer(c, proj; color, stroke, strokeWidth, clip) =
+    _keyed_shapes(c, proj) * AoV.visual(; color, stroke, strokeWidth, clip...) * AoV.config(encoding = Dict("tooltip" => c.tooltip))
+
+# The outline is drawn unfilled (`fill = nothing`, Vega-Lite `fill: null`). A
+# transparent fill, and even `filled = false` (Vega-Lite then fills it
+# transparent to keep it interactive), would catch the hover and clicks meant
+# for the regions under it.
+_outlined(shapes, color, width, clip) =
+    shapes * AoV.visual(; fill = nothing, stroke = color, strokeWidth = width, clip...) * AoV.config(encoding = Dict("tooltip" => nothing))
+_outline_layer(o::NamedTuple, proj; color, width, clip) = _outlined(_keyed_shapes(o, proj), color, width, clip)
+function _outline_layer(outline, proj; color, width, clip)
+    feats = Any[Dict{String,Any}("type" => "Feature", "properties" => Dict{String,Any}("outline" => string(i)),
+                                 "geometry" => f["geometry"]) for (i, f) in enumerate(_features(outline))]
+    return _outlined(AoV.data((; outline = [string(i) for i in eachindex(feats)])) * AoV.mapping(:outline) *
+                     AoV.geoshape(feats; projection = proj), color, width, clip)
+end
+
+# Signed area and first moments (area × centroid) of a ring, the vertices taken
+# relative to the first one for precision.
+function _ring_moments(ring)
+    x0, y0 = Float64(ring[1][1]), Float64(ring[1][2])
+    a = mx = my = 0.0
+    n = length(ring)
+    for i in 1:n
+        p, q = ring[i], ring[mod1(i + 1, n)]
+        xi, yi, xj, yj = p[1] - x0, p[2] - y0, q[1] - x0, q[2] - y0
+        c = xi * yj - xj * yi
+        a += c; mx += (xi + xj) * c; my += (yi + yj) * c
+    end
+    A = a / 2
+    return A, mx / 6 + A * x0, my / 6 + A * y0
+end
+
+function _mean_position(g)
+    sx = sy = 0.0; n = 0
+    _coords(g) do x, y
+        sx += x; sy += y; n += 1
+    end
+    return (sx / n, sy / n)
+end
+
+# The centroid of a polygon (outer ring minus holes, whatever their winding) and its area.
+function _polygon_centroid(rings)
+    area = mx = my = 0.0
+    for (k, ring) in enumerate(rings)
+        isempty(ring) && continue
+        a, x, y = _ring_moments(ring)
+        s = (k == 1 ? 1 : -1) * sign(a)
+        area += s * a; mx += s * x; my += s * y
+    end
+    return area > 0 ? ((mx / area, my / area), area) : (_mean_position(rings), 0.0)
+end
+
+# Where a region's name goes: the centroid of its largest polygon.
+_label_point(g::AbstractDict) = _label_point(Val(Symbol(g["type"])), g)
+_label_point(::Val{:Point}, g) = (Float64(g["coordinates"][1]), Float64(g["coordinates"][2]))
+_label_point(::Val{:Polygon}, g) = first(_polygon_centroid(g["coordinates"]))
+function _label_point(::Val{:MultiPolygon}, g)
+    cs = [_polygon_centroid(p) for p in g["coordinates"]]
+    return first(cs[argmax(last.(cs))])
+end
+function _label_point(::Val, g)
+    sx = sy = 0.0; n = 0
+    _positions(g) do x, y
+        sx += x; sy += y; n += 1
+    end
+    return (sx / n, sy / n)
+end
+
+# Each region's (lon, lat) label position, NaN where there is none: the
+# centroid of its largest polygon in parsed geometry, or the app's columns.
+function _label_positions(cols, ::Nothing, geo::Union{AbstractDict,AbstractVector}, gk)
+    pts = Dict(string(f["properties"][_geo_key(gk)]) => _label_point(f["geometry"])
+               for f in _features(geo) if f["geometry"] !== nothing)
+    ps = [get(pts, string(k), (NaN, NaN)) for k in cols[_data_key(gk)]]
+    return first.(ps), last.(ps)
+end
+_label_positions(cols, at::Union{AbstractDict,AbstractVector}, geo, gk) = _label_positions(cols, nothing, at, gk)
+_label_positions(cols, at::Tuple{Symbol,Symbol}, geo, gk) =
+    ([missingish(v) ? NaN : Float64(v) for v in cols[at[1]]], [missingish(v) ? NaN : Float64(v) for v in cols[at[2]]])
+_label_positions(cols, ::Nothing, geo::AbstractString, gk) = throw(ArgumentError(
+    "choropleth: `labels` puts each name at its region's centroid, but the regions' geometry is given by address " *
+    "($(repr(geo))), so it is not known here. Pass `label_at = (:lon, :lat)` columns of `values`, " *
+    "or `label_at` = the regions' parsed GeoJSON (only the name points enter the spec)"))
+_label_positions(cols, ::Nothing, ::Nothing, gk) = throw(ArgumentError(
+    "choropleth: names from a table of their own need `at`: `labels = (; rows, text, at = (:lon, :lat))` or `at` = their regions' GeoJSON"))
+_label_positions(cols, at, geo, gk) = throw(ArgumentError("choropleth: `label_at` is `(:lon_column, :lat_column)` or a GeoJSON object; got $(repr(at))"))
+
+_at_columns(at::Tuple) = at
+_at_columns(at) = ()
+
+# Names on the coloured regions (`labels = :name`, a column of `values`), or on
+# other regions from a table of their own (`labels = (; rows, text, at, key, tooltip)`).
+_label_layers(values, geo, key, labels::Symbol, label_at, tooltip; clip) =
+    _name_layers(values, labels, label_at, geo, key, tooltip; clip)
+function _label_layers(values, geo, key, l::NamedTuple, label_at, tooltip; clip)
+    label_at === nothing || throw(ArgumentError("choropleth: names from a table of their own are placed by its `at`; drop `label_at`"))
+    l = _fields(l, "labels", (:rows, :text, :at), (; key, tooltip = Any[]))
+    return _name_layers(l.rows, l.text, l.at, nothing, l.key, l.tooltip; clip)
+end
+_label_layers(values, geo, key, l, label_at, tooltip; clip) = throw(ArgumentError(
+    "choropleth: `labels` is a column of `values` (`:name`) or `(; rows, text, at, key, tooltip)`; got $(repr(l))"))
+
+# Region names in dark type over a white halo (the same text stroked white
+# beneath), legible on every fill; a double name breaks at its hyphen. Each
+# label carries its region's row, so hovering or clicking it acts as on the region.
+function _name_layers(rows, text_col, at, geo, gk, tooltip; clip)
+    cols = Tables.columntable(rows)
+    for c in (text_col, _at_columns(at)...)
+        haskey(cols, c) || throw(ArgumentError("choropleth: no column :$c in the labelled rows (columns: $(join(keys(cols), ", ")))"))
+    end
+    lon, lat = _label_positions(cols, at, geo, gk)
+    keep = [i for i in eachindex(lon) if isfinite(lon[i]) && isfinite(lat[i]) && !missingish(cols[text_col][i])]
+    rows = merge(map(c -> c[keep], cols),
+                 (; label_lon = lon[keep], label_lat = lat[keep],
+                    label_text = [replace(string(t), "-" => "-\n") for t in cols[text_col][keep]]))
+    text(; kw...) = AoV.visual(AoV.Makie.Text; fontsize = 11, font = :bold, align = (:center, :center),
+                               lineBreak = "\n", clip..., kw...)
+    base = AoV.data(rows) * AoV.mapping(:label_lon, :label_lat; text = :label_text)
+    tip = AoV.config(encoding = Dict("tooltip" => tooltip))
+    return base * text(; color = "#ffffff", stroke = "#ffffff", strokeWidth = 3, strokeOpacity = 0.85) * tip +
+           base * text(; color = "#111111") * tip
+end
+
 """
     choropleth(values, geo; key=:AGS, color, tooltip=[], height=440,
                color_scale=(; colormap=:blues), geoshape_kw=(;), stroke="white",
-               strokeWidth=0.75)
+               strokeWidth=0.75, marks=nothing,
+               context=nothing, context_color="#d9d9d9",
+               outline=nothing, outline_color="#c0392b", outline_width=2.5,
+               frame=:auto, frame_margin=0.12, labels=nothing, label_at=nothing)
 
-Regions of `geo` (a GeoJSON FeatureCollection) coloured by a column of
-`values`, joined on `key`. `color` is an AoV mapping pair such as
+Regions of `geo` (a GeoJSON FeatureCollection, or its address, which the
+browser loads once) coloured by a column of `values`, joined on `key`. `color` is an AoV mapping pair such as
 `:share => "Anteil (%)"`; `tooltip` lists Vega-Lite tooltip entries. The legend
 sits below the map. Clickable (`POINTER`) with German numbers (`GERMAN`). To
 zoom, pass `geo_subset(geo, keys)` and the matching rows. `marks` adds layers
 on the map, e.g. points at longitude/latitude (`mapping(:lon, :lat) * visual(Scatter)`).
+
+A region among its neighbours:
+
+- `context = (rows, geo)` (or `(; rows, geo, key = key, tooltip = [])`) draws
+  the neighbouring regions in grey (`context_color`) below the coloured ones;
+  a click on one gives its row.
+- `outline` (GeoJSON, e.g. `geo_subset(level_geo, Set([k]))`, or like
+  `context` `(rows, geo)` / `(; rows, geo, key = key)`, the rows naming the
+  outlined regions) draws the selected region's border on top, unfilled, so
+  it never catches the hover and clicks of the regions under it.
+- `frame` is what the map is fitted to, with `frame_margin` around it
+  (`frame_box`): `:auto` frames on the outline (or the coloured regions)
+  when `context` is drawn, and fits everything otherwise; `nothing` always
+  fits everything; a GeoJSON object frames on it. A framed map clips every
+  layer at its edges, `marks` included. A geoshape layer in `marks` must use
+  the same projection
+  (`(; type = "mercator", fit = frame_box(...))`).
+- `labels = :name` writes that column on each region, in dark type over a
+  white halo, at the centroid of the region's largest polygon, or at
+  `label_at = (:lon, :lat)` columns of `values`, or at the centroids in
+  `label_at` = a GeoJSON. `labels = (; rows, text, at, key = key, tooltip = [])`
+  writes the names of other regions (another level) from a table of their
+  own, `at` being its `(:lon, :lat)` columns or their regions' GeoJSON.
+
+Geometry by address (`geo`, `context`'s and `outline`'s `geo`) keeps every
+page and fragment free of it; only rows, the frame box and name points enter
+the spec. What needs coordinates on the server then comes from the app:
+`frame` (a GeoJSON of the region, or a box with `frame_margin = 0`) when
+`context` is drawn, and `label_at` for `labels`.
 """
 function choropleth(values, geo; key = :AGS, color, tooltip = Any[], height = 440,
                     color_scale = (; colormap = :blues), geoshape_kw = (;),
-                    stroke = "white", strokeWidth = 0.75, marks = nothing)
-    polygons = AoV.data(values) * AoV.mapping(key; color) * AoV.geoshape(geo; geoshape_kw...) *
-               AoV.visual(; stroke, strokeWidth) * AoV.config(encoding = Dict("tooltip" => tooltip))
-    layers = marks === nothing ? polygons : polygons + marks
+                    stroke = "white", strokeWidth = 0.75, marks = nothing,
+                    context = nothing, context_color = "#d9d9d9",
+                    outline = nothing, outline_color = "#c0392b", outline_width = 2.5,
+                    frame = :auto, frame_margin = 0.12, labels = nothing, label_at = nothing)
+    ctx = _context(context, key)
+    outline = _outline(outline, key)
+    target = _frame_target(frame, geo, ctx, outline)
+    proj = get(geoshape_kw, :projection, :mercator)
+    target === nothing || (proj = _with_fit(proj, frame_box(target; margin = frame_margin)))
+    clip = target === nothing ? (;) : (; clip = true)
+    polygons = AoV.data(values) * AoV.mapping(key; color) * AoV.geoshape(geo; merge(geoshape_kw, (; projection = proj))...) *
+               AoV.visual(; stroke, strokeWidth, clip...) * AoV.config(encoding = Dict("tooltip" => tooltip))
+    layers = ctx === nothing ? polygons : _context_layer(ctx, proj; color = context_color, stroke, strokeWidth, clip) + polygons
+    outline === nothing || (layers = layers + _outline_layer(outline, proj; color = outline_color, width = outline_width, clip))
+    labels === nothing || (layers = layers + _label_layers(values, geo, get(geoshape_kw, :key, key), labels, label_at, tooltip; clip))
+    marks === nothing || (layers = layers + (isempty(clip) ? marks : marks * AoV.visual(; clip...)))
     return layers * AoV.config(height = height, scales = AoV.scales(Color = color_scale),
                                config = Dict("legend" => Dict("orient" => "bottom", "titleLimit" => 0,
                                                               "gradientLength" => 260))) * POINTER * GERMAN
@@ -468,13 +754,20 @@ end
 # --- The explorer table -------------------------------------------------------------
 
 """
-    Column(label; cell, value=nothing, help=nothing, summary=nothing)
+    Column(label; cell, value=nothing, help=nothing, summary=nothing, sort_keys=())
 
 One column of an `explorer_table`. `cell(row)` renders the row's content (a
 string, a node or a tuple of them); `value(row)` is its numeric sort value
 (`nothing` sorts by the text). `summary` is the column's value in a group row,
 an HTMXObjects `ColumnSummary` (`:sum`, `:mean`, `:ratio`, …) that the browser
 recomputes for every grouping. `help` explains the column in its header (ⓘ).
+
+`sort_keys` gives a cell that combines several quantities (an estimate with its
+interval, `440 Tsd. (410–480 Tsd.)`) several sort orders, picked from a `▾`
+menu in the header: `name => row -> value` pairs, at least two, the first the
+column's default, or HTMXObjects' `interval_sort_keys(est, lo, hi; texts)` for
+the estimate, both bounds and the interval's width. The table writes each
+row's values on its cell, so such a column has no `value`.
 """
 struct Column
     label::String
@@ -482,12 +775,24 @@ struct Column
     value::Union{Nothing,Function}
     help::Union{Nothing,String}
     summary::Union{Nothing,HTMXObjects.ColumnSummary}
+    sort_keys::Vector{Pair{String,Any}}
 end
 
-Column(label; cell, value = nothing, help = nothing, summary = nothing) =
-    Column(label, cell, value, help, summary)
+function Column(label; cell, value = nothing, help = nothing, summary = nothing, sort_keys = ())
+    # HTMXObjects checks the keys (at least two named orders); only a column that has
+    # them needs an HTMXObjects with `sort_keys`.
+    keys = isempty(sort_keys) ? Pair{String,Any}[] : HTMXObjects.ColumnSpec(label; sort_keys).sort_keys
+    any(k -> last(k) === nothing, keys) && throw(ArgumentError(string("Column(", repr(label),
+        "): explorer_table computes each cell's sort values, so every sort key needs its function, ",
+        "`name => row -> value` or `interval_sort_keys(est, lo, hi; texts)`")))
+    isempty(keys) || value === nothing || throw(ArgumentError(string("Column(", repr(label),
+        "): `sort_keys` gives the column's sort values (the first key is its default order); drop `value`")))
+    return Column(label, cell, value, help, summary, keys)
+end
 
-_header(c::Column) = c.help === nothing ? c.label : HTMXObjects.ColumnSpec(c.label; help = c.help)
+_header(c::Column) = c.help === nothing && isempty(c.sort_keys) ? c.label :
+    isempty(c.sort_keys) ? HTMXObjects.ColumnSpec(c.label; help = c.help) :
+    HTMXObjects.ColumnSpec(c.label; help = c.help, sort_keys = c.sort_keys)
 _td(content, v) = v === nothing ? h.td(_splat(content)...) : numcell(content, v)
 _cell(c::Column, r) = _td(c.cell(r), c.value === nothing ? nothing : c.value(r))
 
@@ -520,18 +825,34 @@ end
 const _LAYOUT_MODES = ("karte" => "Nur Karte", "beides" => "Karte und Ansicht", "ansicht" => "Nur Ansicht")
 
 """
-    explorer_layout(body; id, label="Anzeige:")
+    explorer_layout(body; id, label="Anzeige:", url=nothing, url_params=(;))
 
 The persistent frame of a region explorer: three toggle buttons, drawn as
 `switch_pills`, to show only the map, both, or only the view, and the zoom
 target `id` holding `body` (`region_body`). The split and the mode are
-remembered per browser; a zoom swaps the body only, so they survive it.
+remembered per browser; a zoom swaps the body only, so they survive it, and
+the window stays where it is.
+
+`url_params` (HTMXObjects' declaration of the address parameters the zoom
+target shows: the level, e.g. `url_params(region = key => :key; values =
+(region = all_keys,))`, and what a `switch_pills` switches) and `url` (the
+fragment route that renders them from those request parameters, e.g.
+`base * "/region"` answering `/region?key=01`) let the address choose the view
+in the browser: when the page opens with other values in its address than it
+was rendered for, the zoom target loads them. In a static bundle, whose page
+file always holds the view it was exported at, a reload, a new tab or a shared
+link of a deeper level then shows that level.
 """
-explorer_layout(body; id, label = "Anzeige:") = h.div(class = "region-explorer", data_region_layout = "beides")(
-    h.p(class = "region-explorer-modes")(h.small(label), " ",
-        (h.button(text; type = "button", aria_pressed = mode == "beides" ? "true" : "false",
-                  data_region_mode = mode) for (mode, text) in _LAYOUT_MODES)...),
-    h.div(; id, class = "region-explorer-body")(body))
+function explorer_layout(body; id, label = "Anzeige:", url = nothing, url_params = (;))
+    isempty(url_params) == (url === nothing) || throw(ArgumentError("explorer_layout: give `url` and " *
+        "`url_params` together: the level the address names loads from `url` with the declared parameter"))
+    level = url === nothing ? (;) : (; hx_get = url, hx_trigger = "none", url_params...)
+    return h.div(class = "region-explorer", data_region_layout = "beides")(
+        h.p(class = "region-explorer-modes")(h.small(label), " ",
+            (h.button(text; type = "button", aria_pressed = mode == "beides" ? "true" : "false",
+                      data_region_mode = mode) for (mode, text) in _LAYOUT_MODES)...),
+        h.div(; id, class = "region-explorer-body", level...)(body))
+end
 
 """
     region_body(map, view; nav=(), view_id="region-explorer-view")
@@ -555,6 +876,10 @@ region_body(map, view; nav = (), view_id = "region-explorer-view") = h.div(class
 # The layout modes and `switch_pills` share one pill look. The shown view is
 # filled in the text colour (Pico's contrast tokens, which Pico does not rewrite
 # on a button), never in Pico's primary blue (user direction 0zg2xyu).
+# Nothing in the zoom target is a scroll anchor: a map's script in a swapped-in
+# body lays the page out while the new body still sits above the old one, and
+# the browser would scroll down by the new body's height to keep an old row in
+# place.
 const _LAYOUT_CSS = """
 p:is(.region-explorer-modes,.region-explorer-switch){display:flex;flex-wrap:wrap;align-items:center;gap:.3rem;margin-bottom:.5rem}
 p:is(.region-explorer-modes,.region-explorer-switch)>small{margin-right:.2rem}
@@ -566,6 +891,7 @@ p.region-explorer-modes>button[aria-pressed="true"],p.region-explorer-switch>spa
 .region-explorer-zoom{font-size:.9rem;line-height:1.6;margin-bottom:.5rem}
 details.region-explorer-zoom summary{font-size:.9rem}
 a[data-region-zoom][aria-current]{font-weight:600}
+.region-explorer-body{overflow-anchor:none}
 .region-explorer-grid{display:grid;grid-template-columns:minmax(220px,var(--region-split,42%)) .6rem minmax(0,1fr);gap:.75rem;align-items:start}
 .region-explorer-map{position:sticky;top:1rem;min-width:0}
 .region-explorer-view{min-width:0}
@@ -638,6 +964,21 @@ const _LAYOUT_JS = """
     e.preventDefault();
     var root = dv.closest('.region-explorer') || dv.closest('.region-explorer-grid'), st = load();
     setSplit(root, (st.split || 42) + (e.key === 'ArrowLeft' ? -5 : 5)); refit();
+  });
+  // A zoom whose answer first shows a progress placeholder (a level computed on
+  // demand) keeps the zoom target at the height of the level it replaces until
+  // the new level is in, or nothing in it is loading any more. Otherwise the
+  // short placeholder pulls the page below the explorer into the window, the
+  // browser keeps that in place, and the arriving level pushes the reader down
+  // by its height.
+  document.addEventListener('htmx:beforeSwap', function(e){
+    var t = e.detail.target;
+    if(t && t.matches && t.matches('.region-explorer-body')) t.style.minHeight = t.offsetHeight + 'px';
+  });
+  document.addEventListener('htmx:afterSettle', function(){
+    document.querySelectorAll('.region-explorer-body').forEach(function(z){
+      if(z.style.minHeight && (z.querySelector('.region-explorer-region') || !z.querySelector('[hx-trigger]'))) z.style.minHeight = '';
+    });
   });
   var openTab = null;
   function activeTab(el){ var a = el && el.querySelector('.tabset nav a.contrast'); return a ? a.textContent.trim() : null; }

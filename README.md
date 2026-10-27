@@ -21,7 +21,9 @@ checkout like the other unregistered ecosystem packages.
 ### Every drill-down level has an address
 
 A zoom link, a breadcrumb step and a map click that zooms swap the next level
-in place, and put that level's page address in the address bar. Reload, a
+in place, and put that level's page address in the address bar. The window
+stays where it is: nothing in the zoom target is the browser's scroll anchor,
+so a swap does not push the page down by the new level's height. Reload, a
 shared URL, a new tab (middle- or Ctrl/Cmd-click) and Back reach the level.
 Each `zoom_links` entry names two addresses:
 
@@ -36,6 +38,27 @@ The app's page route renders the whole explorer at the level its query names
 reload, a new tab and a Back that htmx cannot restore from its snapshot load
 that address. `page = nothing` keeps a link that only swaps in place; an entry
 without `page` is an error.
+
+A static bundle (HTMXObjects `export_site`) has no server to read the page
+address, so its page file shows the level it was exported at. Declare the level
+parameter on the frame, and the zoom target loads the level the address names
+in the browser, live and in a bundle alike:
+
+```julia
+RE.explorer_layout(region_body(base, region); id = "app-region",
+    url = base * "/region",                                    # @get region(; key::String)
+    url_params = url_params(region = region => :key; values = (region = ALL_KEYS,)))
+```
+
+`url_params` is HTMXObjects' declaration (address parameter `region`, request
+parameter `key`, every level in `values`); `url` is the fragment route that
+renders a level from that request parameter. A parameter a switch changes (see
+below) is declared in the same call, `url_params(region = region => :key,
+measure = measure; values = (region = ALL_KEYS, measure = MEASURES))`, and the
+route reads it too. Point the zoom links' and pills' `url` at the same route
+(`base * "/region?key=01058&measure=a"`), so a bundle holds one fragment file
+per view, and give `export_site` a `file_name` that names every page address
+`index.html?region=…`, so the bundle holds one page file.
 
 ### A switch is a row of pills
 
@@ -58,6 +81,57 @@ The shown option (`current = true`) is not a link, so it needs no `page`; at
 most one entry is current. The pills wrap in a narrow map column, and the
 layout's "Anzeige:" modes look the same. The styles come with
 `explorer_assets()`.
+
+### A region among its neighbours
+
+A drill-down map shows the selected region large, in its surroundings:
+
+```julia
+choropleth(units, unit_geo; color = :share => "Anteil (%)",
+           context = (; rows = neighbours, geo = level_geo, tooltip = [Dict("field" => "name")]),
+           outline = geo_subset(level_geo, Set([selected])),
+           labels = :name)
+```
+
+`context` draws the neighbouring regions in grey below the coloured ones (a
+click on one gives its row, so the app can zoom there), and `outline` draws
+the selected region's border on top. The outline is unfilled (Vega-Lite
+`fill: null`), so the regions under it keep their tooltips, table hover link
+and clicks. With `context` the map frames itself on the outline (`frame =
+:auto`): every layer shares one projection fitted to `frame_box(outline)`, the
+outline's bounds plus a 12 % margin (`frame_margin`) on every side, and every
+layer is clipped at the map's edges, the app's `marks` included. `frame =
+nothing` fits everything drawn; any GeoJSON object frames on it. Without
+`context`, an outline marks the region on the full map. `labels` writes a
+column on each region in dark type over a white halo, at the centroid of the
+region's largest polygon (or at `label_at = (:lon, :lat)`), a double name
+broken at its hyphen.
+
+### Geometry by address
+
+Any of a map's geometries can be its address instead of the parsed GeoJSON:
+`geo`, and `context`'s and `outline`'s `geo`. The browser fetches each file
+once, and every page and zoom fragment carries only its rows. An outline by
+address names its regions with rows, as `context` does:
+
+```julia
+choropleth(units, "/geo/zones.geojson"; key = :zone, color = :share => "Anteil (%)",
+           context = (; rows = neighbours, geo = "/geo/bezirke.geojson", key = :bezirk),
+           outline = (; rows = (; bezirk = [selected]), geo = "/geo/bezirke.geojson", key = :bezirk),
+           frame = geo_subset(bezirke, Set([selected]); key = "bezirk"))
+```
+
+Whatever needs coordinates comes from what the app passes, since the server
+never sees the files:
+- `frame`: the region's GeoJSON (only its box enters the spec), or a box of
+  your own with `frame_margin = 0`.
+- `label_at`: `(:lon, :lat)` columns, or a GeoJSON whose centroids place the
+  names.
+
+`labels = (; rows, text, at)` writes the names of another level, such as the
+Bezirke over a map of finer zones; each name carries its own row. On the
+Berlin traffic zones, a Bezirk's fragment is 7–11 KB this way and 278–524 KB
+with its geometry inline.
 
 ### A coarser level's map from a finer one
 
@@ -89,6 +163,24 @@ instead, and the last digit is that uncertainty's decade:
 `de_compact(76_200; sd = 11_000)` is "80 Tsd.". `de_compact_interval(lo, hi)`
 writes the unit once, "60–103 Tsd.", "0,9–1,2 Mio.". A table cell keeps the
 exact value as its sort key (`numcell(de_compact(x), x)`).
+
+### An estimate column sorts by each part
+
+A `Column` whose cell shows an estimate with its interval
+("440 Tsd. (410–480 Tsd.)") sorts by the estimate, either bound or the
+interval's width, picked from a `▾` menu in its header. `sort_keys` names the
+orders; HTMXObjects' `interval_sort_keys` gives the usual five:
+
+```julia
+DE = table_texts(:de)
+Column("Beschäftigte"; cell = r -> string(de_compact(r.q50), " (", de_compact_interval(r.q025, r.q975), ")"),
+       help = "Median mit 95-%-Intervall",
+       sort_keys = interval_sort_keys(r -> r.q50, r -> r.q025, r -> r.q975; texts = DE))
+```
+
+`explorer_table` writes each row's values on its cell, so such a column has no
+`value`. Other orders are `name => row -> value` pairs, at least two, the
+first the default.
 
 ## Tests
 

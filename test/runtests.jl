@@ -216,6 +216,169 @@ end
     @test occursin("Daten anzeigen", cap) && !occursin("Show data", cap)
 end
 
+@testset "A region among its neighbours" begin
+    lowered(spec) = AlgebraOfVega.JSON.parse(AlgebraOfVega.JSON.json(AlgebraOfVega.to_vegalite(spec)))
+    flat(c) = Float64[x for p in c for x in p]
+    ring(x0, y0, x1, y1) = [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]
+    sq(x0, y0, x1, y1) = Dict{String,Any}("type" => "Polygon", "coordinates" => [ring(x0, y0, x1, y1)])
+    feat(k, g) = Dict{String,Any}("type" => "Feature", "properties" => Dict{String,Any}("AGS" => k), "geometry" => g)
+    fc(fs...) = Dict{String,Any}("type" => "FeatureCollection", "features" => Any[fs...])
+    units = fc(feat("a", sq(13.0, 52.0, 13.5, 52.5)), feat("b", sq(13.5, 52.0, 14.0, 52.5)))
+    level = fc(feat("R", sq(13.0, 52.0, 14.0, 52.5)), feat("N", sq(14.0, 52.0, 15.0, 52.5)))
+    region = geo_subset(level, Set(["R"]))
+    vals = (AGS = ["a", "b"], share = [1.0, 2.0], name = ["Nord-Ost", "Süd"], key = ["k-a", "k-b"])
+    color = :share => "Anteil"
+    neighbours = (AGS = ["N"], name = ["Nachbar"])
+
+    # frame_box: the bounds widened by the same Mercator distance on every side
+    box = frame_box(region; margin = 0.12)["geometry"]["coordinates"]
+    merc(lat) = log(tan(π / 4 + deg2rad(lat) / 2))
+    m = deg2rad(0.12 * 1.0)            # the longer side is the 1° width
+    @test box[1][1] ≈ 13.0 - 0.12 && box[2][1] ≈ 14.0 + 0.12
+    @test merc(52.0) - merc(box[1][2]) ≈ m && merc(box[2][2]) - merc(52.5) ≈ m
+    @test_throws ArgumentError frame_box(fc())
+    @test_throws ArgumentError frame_box(Dict("type" => "Point", "coordinates" => [13.0, 52.0]))
+
+    vl = lowered(choropleth(vals, units; color, tooltip = Any[Dict("field" => "name")],
+                            context = (; rows = neighbours, geo = level, tooltip = Any[Dict("field" => "name")]),
+                            outline = region, labels = :name))
+    ls = vl["layer"]
+    mk = [l["mark"] for l in ls]
+    # Bottom to top: the grey neighbours, the coloured regions, the outline, the names (halo, then type).
+    @test [x["type"] for x in mk] == ["geoshape", "geoshape", "geoshape", "text", "text"]
+    @test mk[1]["fill"] == "#d9d9d9" && !haskey(mk[2], "fill")
+    @test any(t -> get(t, "field", "") == "name", ls[1]["encoding"]["tooltip"])
+    # The outline is unfilled (fill: null), so it never catches the hover and clicks of the regions under it.
+    @test haskey(mk[3], "fill") && mk[3]["fill"] === nothing && mk[3]["stroke"] == "#c0392b"
+    @test ls[3]["encoding"]["tooltip"] === nothing
+    # One projection, fitted to the outline's box, and every layer clipped at the map's edges.
+    @test all(l -> l["projection"] == ls[1]["projection"], ls)
+    @test ls[1]["projection"]["type"] == "mercator" && flat(ls[1]["projection"]["fit"]["geometry"]["coordinates"]) ≈ flat(box)
+    @test all(x -> get(x, "clip", false) === true, mk)
+    # Names: dark type over a white halo, a double name broken at the hyphen, at the region's centroid,
+    # each label carrying its region's row (so hovering or clicking it acts as on the region).
+    @test mk[4]["stroke"] == "#ffffff" && mk[5]["color"] == "#111111" && mk[5]["lineBreak"] == "\n"
+    lab = Dict(r["AGS"] => r for r in ls[5]["data"]["values"])
+    @test lab["a"]["label_text"] == "Nord-\nOst" && lab["a"]["key"] == "k-a"
+    @test lab["a"]["label_lon"] ≈ 13.25 && lab["a"]["label_lat"] ≈ 52.25
+    # The app's marks are clipped at the map's edges too, each keeping its own plot type.
+    pts = AlgebraOfVega.data((lon = [13.2, 15.5], lat = [52.2, 52.4])) * AlgebraOfVega.mapping(:lon, :lat)
+    marks = pts * AlgebraOfVega.visual(AlgebraOfVega.Makie.Scatter; color = "red") +
+            pts * AlgebraOfVega.visual(AlgebraOfVega.Makie.Lines)
+    withmarks = lowered(choropleth(vals, units; color, context = (neighbours, level), outline = region, marks))["layer"]
+    @test [l["mark"]["type"] for l in withmarks[end-1:end]] == ["point", "line"]
+    @test withmarks[end-1]["mark"]["color"] == "red"
+    @test all(l -> l["mark"]["clip"] === true, withmarks)
+
+    # Without neighbours an outline marks the region on the full map: nothing is fitted or clipped.
+    full = lowered(choropleth(vals, units; color, outline = geo_subset(units, Set(["a"])), marks))
+    @test full["layer"][2]["mark"]["fill"] === nothing
+    @test all(l -> !haskey(get(l, "projection", Dict()), "fit") && !(l["mark"] isa AbstractDict && haskey(l["mark"], "clip")), full["layer"])
+    # frame = nothing keeps the neighbours and fits everything; a GeoJSON frame frames on it;
+    # neighbours without an outline frame the coloured regions.
+    nofit = lowered(choropleth(vals, units; color, context = (neighbours, level), outline = region, frame = nothing))
+    @test all(l -> !haskey(l["projection"], "fit"), nofit["layer"])
+    own = lowered(choropleth(vals, units; color, context = (neighbours, level), frame = geo_subset(units, Set(["a"]))))
+    @test flat(own["layer"][1]["projection"]["fit"]["geometry"]["coordinates"]) ≈
+          flat(frame_box(geo_subset(units, Set(["a"])))["geometry"]["coordinates"])
+    auto = lowered(choropleth(vals, units; color, context = (neighbours, level)))
+    @test flat(auto["layer"][1]["projection"]["fit"]["geometry"]["coordinates"]) ≈ flat(frame_box(units)["geometry"]["coordinates"])
+    # A projection the app sets keeps its settings and gains the fit.
+    albers = lowered(choropleth(vals, units; color, context = (neighbours, level), geoshape_kw = (; projection = (; type = "albers", rotate = [0, 0]))))
+    @test all(l -> l["projection"]["type"] == "albers" && l["projection"]["rotate"] == [0, 0] && haskey(l["projection"], "fit"), albers["layer"])
+
+    # A name sits at the centroid of its region's largest polygon, holes left out, or at the app's coordinates.
+    holed = Dict{String,Any}("type" => "MultiPolygon",
+                             "coordinates" => [[ring(10.0, 10.0, 11.0, 11.0)], [ring(0.0, 0.0, 4.0, 4.0), reverse(ring(0.0, 0.0, 2.0, 4.0))]])
+    hl = lowered(choropleth((AGS = ["c"], share = [1.0], name = ["C"]), fc(feat("c", holed)); color, labels = :name))
+    @test hl["layer"][end]["data"]["values"][1]["label_lon"] ≈ 3.0 && hl["layer"][end]["data"]["values"][1]["label_lat"] ≈ 2.0
+    at = lowered(choropleth((AGS = ["a"], share = [1.0], name = ["A"], lon = [13.1], lat = [52.4]), units;
+                            color, labels = :name, label_at = (:lon, :lat)))
+    @test at["layer"][end]["data"]["values"][1]["label_lon"] == 13.1 && at["layer"][end]["data"]["values"][1]["label_lat"] == 52.4
+
+    @test_throws ArgumentError choropleth(vals, units; color, frame = "R")
+    @test_throws ArgumentError choropleth(vals, units; color, context = (; rows = neighbours, geo = level, colour = "grey"))
+    @test_throws ArgumentError choropleth(vals, units; color, context = (; rows = neighbours))
+    @test_throws ArgumentError choropleth(vals, units; color, labels = :nope)
+end
+
+@testset "Geometry by address" begin
+    lowered(spec) = AlgebraOfVega.JSON.parse(AlgebraOfVega.JSON.json(AlgebraOfVega.to_vegalite(spec)))
+    flat(c) = Float64[x for p in c for x in p]
+    ring(x0, y0, x1, y1) = [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]
+    sq(x0, y0, x1, y1) = Dict{String,Any}("type" => "Polygon", "coordinates" => [ring(x0, y0, x1, y1)])
+    feat(k, g) = Dict{String,Any}("type" => "Feature", "properties" => Dict{String,Any}("AGS" => k), "geometry" => g)
+    fc(fs...) = Dict{String,Any}("type" => "FeatureCollection", "features" => Any[fs...])
+    units = fc(feat("a", sq(13.0, 52.0, 13.5, 52.5)), feat("b", sq(13.5, 52.0, 14.0, 52.5)))
+    level = fc(feat("R", sq(13.0, 52.0, 14.0, 52.5)), feat("N", sq(14.0, 52.0, 15.0, 52.5)))
+    region = geo_subset(level, Set(["R"]))
+    vals = (AGS = ["a", "b"], share = [1.0, 2.0], name = ["Nord-Ost", "Süd"], key = ["k-a", "k-b"])
+    color = :share => "Anteil"
+    neighbours = (AGS = ["N"], name = ["Nachbar"])
+    U, L = "/geo/units.geojson", "/geo/level.geojson"
+    # Where a geoshape layer's shapes come from: the lookup's data source.
+    source(l) = only(t for t in l["transform"] if haskey(t, "lookup"))["from"]["data"]
+    message(f) = try f(); "no error" catch e; e isa ArgumentError ? e.msg : "not an ArgumentError: $e" end
+
+    # A region among its neighbours with every layer's geometry by address: the browser loads each file
+    # once, and the spec carries only rows and the frame box the app passes.
+    vl = lowered(choropleth(vals, U; color, context = (; rows = neighbours, geo = L),
+                            outline = (; rows = (; AGS = ["R"]), geo = L), frame = region))
+    ls = vl["layer"]
+    @test [l["mark"]["type"] for l in ls] == ["geoshape", "geoshape", "geoshape"]
+    @test [get(source(l), "url", nothing) for l in ls] == [L, U, L] && !any(l -> haskey(source(l), "values"), ls)
+    @test ls[3]["mark"]["fill"] === nothing && ls[3]["mark"]["stroke"] == "#c0392b" && ls[3]["encoding"]["tooltip"] === nothing
+    @test ls[3]["data"]["values"] == [Dict("AGS" => "R")]
+    @test all(l -> flat(l["projection"]["fit"]["geometry"]["coordinates"]) ≈ flat(frame_box(region)["geometry"]["coordinates"]), ls)
+    @test all(l -> l["mark"]["clip"] === true, ls)
+    # A box the app computed itself frames exactly with `frame_margin = 0`.
+    box = frame_box(region)
+    own = lowered(choropleth(vals, U; color, context = (neighbours, L), frame = box, frame_margin = 0))
+    @test flat(own["layer"][1]["projection"]["fit"]["geometry"]["coordinates"]) ≈ flat(box["geometry"]["coordinates"])
+
+    # An outline from rows and parsed geometry: `frame = :auto` frames on the outlined regions alone.
+    tab = lowered(choropleth(vals, units; color, context = (neighbours, level), outline = ((; AGS = ["R"]), level)))
+    @test flat(tab["layer"][1]["projection"]["fit"]["geometry"]["coordinates"]) ≈ flat(frame_box(region)["geometry"]["coordinates"])
+    @test tab["layer"][3]["mark"]["fill"] === nothing
+    # Borders of many regions over finer units on the full map (no neighbours, so nothing is framed).
+    borders = lowered(choropleth(vals, U; color, outline = (; rows = (; AGS = ["R", "N"]), geo = L),
+                                 outline_color = "#ffffff", outline_width = 1.6))
+    @test borders["layer"][2]["mark"]["stroke"] == "#ffffff" && borders["layer"][2]["mark"]["strokeWidth"] == 1.6
+    @test all(l -> !haskey(l["projection"], "fit"), borders["layer"])
+    # The outline's join key may be spelled `data_column => geo_property`, like `context`'s.
+    pair = lowered(choropleth(vals, U; color, outline = (; rows = (; region = ["R"]), geo = L, key = :region => :AGS)))
+    @test only(t for t in pair["layer"][2]["transform"] if haskey(t, "lookup"))["from"]["key"] == "properties.AGS"
+
+    # What needs coordinates on the server says what to pass when the geometry is an address.
+    @test occursin("frame", message(() -> choropleth(vals, U; color, context = (neighbours, L))))
+    @test occursin("the outline", message(() -> choropleth(vals, U; color, context = (neighbours, L), outline = ((; AGS = ["R"]), L))))
+    @test occursin("rows", message(() -> choropleth(vals, U; color, outline = L)))
+    @test occursin("label_at", message(() -> choropleth(vals, U; color, labels = :name)))
+    @test_throws ArgumentError choropleth(vals, U; color, outline = (; rows = (; AGS = ["R"]), geo = L, colour = "red"))
+    @test_throws ArgumentError choropleth(vals, U; color, outline = (; geo = L))
+
+    # Names placed from parsed geometry while the map loads it by address: only the points enter the spec.
+    named = lowered(choropleth(vals, U; color, labels = :name, label_at = units))
+    lab = Dict(r["AGS"] => r for r in named["layer"][end]["data"]["values"])
+    @test lab["a"]["label_lon"] ≈ 13.25 && lab["a"]["label_lat"] ≈ 52.25 && lab["a"]["key"] == "k-a"
+    @test !occursin("coordinates", AlgebraOfVega.JSON.json(named))
+
+    # Names of another level (the regions of `level` over the units), from a table of their own: each carries its own row.
+    other = (AGS = ["R", "N"], name = ["Groß-Region", "Nachbar"], ziel = ["z-R", "z-N"], lon = [13.5, 14.5], lat = [52.3, 52.3])
+    cols = lowered(choropleth(vals, U; color, labels = (; rows = other, text = :name, at = (:lon, :lat))))
+    @test [l["mark"]["type"] for l in cols["layer"][end-1:end]] == ["text", "text"]
+    nm = Dict(r["AGS"] => r for r in cols["layer"][end]["data"]["values"])
+    @test nm["R"]["label_text"] == "Groß-\nRegion" && nm["R"]["ziel"] == "z-R" && nm["N"]["label_lon"] == 14.5
+    geoat = lowered(choropleth(vals, U; color, labels = (; rows = other, text = :name, at = level)))
+    gm = Dict(r["AGS"] => r for r in geoat["layer"][end]["data"]["values"])
+    @test gm["R"]["label_lon"] ≈ 13.5 && gm["N"]["label_lon"] ≈ 14.5 && gm["R"]["label_lat"] ≈ 52.25
+    @test occursin("at", message(() -> choropleth(vals, U; color, labels = (; rows = other, text = :name))))
+    @test occursin("label_at", message(() -> choropleth(vals, U; color, labels = (; rows = other, text = :name, at = (:lon, :lat)),
+                                                        label_at = (:lon, :lat))))
+    @test_throws ArgumentError choropleth(vals, U; color, labels = (; rows = other, text = :name, at = nothing))
+    @test_throws ArgumentError choropleth(vals, U; color, labels = (; rows = other, text = :nope, at = (:lon, :lat)))
+end
+
 @testset "Layout" begin
     # The current region (last) is no link, so it needs no page address.
     entries = [(; key = "region-de", text = "Deutschland", url = "/region/de", page = "/?region=de"),
@@ -234,6 +397,18 @@ end
     # The modes are toggle buttons drawn as switch pills: the shown mode is aria-pressed.
     @test count("aria-pressed=\"true\"", page) == 1 && count("aria-pressed=\"false\"", page) == 2
     @test !occursin("outline", page)
+    @test !occursin("hx-get", page)   # no declaration: the frame loads nothing
+    # The address names the level: the zoom target loads it from `url` (a static
+    # bundle's page file opened at a deeper level's address).
+    addressed = html(explorer_layout(body; id = "r", url = "/region",
+                                     url_params = url_params(region = "01" => :key; values = (region = ["de", "01"],))))
+    frame = match(r"<div [^>]*id=\"r\"[^>]*>", addressed).match
+    @test occursin("hx-get=\"/region\"", frame) && occursin("hx-trigger=\"none\"", frame)
+    for (k, v) in pairs(url_params(region = "01" => :key; values = (region = ["de", "01"],)))
+        @test occursin(replace(string(k), "_" => "-") * "=", frame)
+    end
+    @test_throws ArgumentError explorer_layout(body; id = "r", url = "/region")
+    @test_throws ArgumentError explorer_layout(body; id = "r", url_params = url_params(region = "01"))
     assets = html(h.div(explorer_assets()...))
     @test occursin("setAttribute('aria-pressed'", assets) && !occursin("className", assets)
     @test occursin("--region-split", assets) && occursin("localStorage", assets) && occursin("htmx:afterSettle", assets)
@@ -241,6 +416,12 @@ end
     # The grid has its split without the explorer_layout root (a zoom route opened
     # as a page), so the sticky map stays beside the view instead of over it.
     @test occursin("var(--region-split,42%)", assets)
+    # A zoom leaves the window where it is: nothing in the zoom target is a
+    # scroll anchor, and the target keeps its height while a progress
+    # placeholder stands in for the new level (snag a-zoom-throws-th-308e7682).
+    @test occursin(".region-explorer-body{overflow-anchor:none}", assets)
+    @test occursin("class=\"region-explorer-body\"", page)
+    @test occursin("t.style.minHeight = t.offsetHeight", assets) && occursin("z.style.minHeight = ''", assets)
     vl = AlgebraOfVega.to_vegalite(ranking((district = ["A", "B"], share = [10.0, 30.0], key = ["a", "b"]);
                                            label = :district, value = :share, xlabel = "Anteil", ylabel = "Kreis"))
     @test vl["encoding"]["y"]["sort"] == ["B", "A"]   # highest first
@@ -269,6 +450,48 @@ end
                                                  detail_url, groupings, group_by = ["Kreis"])))
     flat = html(explorer_table(rows; columns, key = r -> r.id, id = "t-flat", detail_url))
     @test occursin("Kita B", flat) && occursin("–", flat)
+end
+
+@testset "Explorer table: several sort orders for one column" begin
+    DE = table_texts(:de)
+    rows = [(id = "Z1", land = "Berlin", name = "Mitte", mean = 440_000.0, q025 = 410_000.0, q975 = 480_000.0),
+            (id = "Z2", land = "Berlin", name = "Pankow", mean = 76_200.0, q025 = 60_000.0, q975 = 103_000.0),
+            (id = "Z3", land = "Hamburg", name = "Altona", mean = missing, q025 = missing, q975 = missing)]
+    estimate(r) = missingish(r.mean) ? "–" : string(de_compact(r.mean), " (", de_compact_interval(r.q025, r.q975), ")")
+    columns = [Column("Gebiet"; cell = r -> r.name),
+               Column("Beschäftigte"; cell = estimate, help = "Schätzwert mit 95-%-Intervall",
+                      sort_keys = interval_sort_keys(r -> r.mean, r -> r.q025, r -> r.q975; texts = DE),
+                      summary = ColumnSummary(:sum, r -> r.mean; sigdigits = 2))]
+    sort_attr(td) = match(r"data-htmxo-sort-keys=\"[^\"]*\"", html(td)).match
+    for (groupings, group_by) in ((nothing, nothing), (Pair{String,Any}["Land" => (r -> r.land), "Keine" => nothing], "Land"))
+        t = html(explorer_table(rows; columns, key = r -> r.id, id = "t-sortkeys", detail_url = r -> "/z/" * r.id,
+                                groupings, group_by))
+        # The header names the five orders in German, with its help and the ▾ menu.
+        @test occursin(sort_attr(h.th(; sort_values(interval_sort_keys(; texts = DE)...)...)), t)
+        @test occursin("Schätzwert", t) && occursin("Intervallbreite", t)
+        @test occursin("Schätzwert mit 95-%-Intervall", t)
+        # Each leaf's cell carries its five values (estimate, bounds, widths) and shows its text.
+        @test occursin(sort_attr(h.td(; interval_sort_values(440_000.0, 410_000.0, 480_000.0)...)), t)
+        @test occursin(sort_attr(h.td(; interval_sort_values(76_200.0, 60_000.0, 103_000.0)...)), t)
+        @test occursin(sort_attr(h.td(; interval_sort_values(missing, missing, missing)...)), t)
+        @test occursin("440 Tsd. (410–480 Tsd.)", t) && occursin("76 Tsd. (60–103 Tsd.)", t)
+    end
+    # The reader's key comes back through default_sort.
+    t = html(explorer_table(rows; columns, key = r -> r.id, id = "t-sortkey-default", detail_url = r -> "/z/" * r.id,
+                            default_sort = (col = 2, key = "Intervallbreite", dir = :desc)))
+    @test occursin("aria-sort=\"descending\"", t) && occursin("data-htmxo-sort-key=\"3\"", t)
+    # A column without sort_keys keeps one order.
+    plain = html(explorer_table(rows; columns = [Column("Gebiet"; cell = r -> r.name),
+                                                  Column("Mittel"; cell = r -> de_compact(r.mean), value = r -> r.mean)],
+                                key = r -> r.id, id = "t-onekey", detail_url = r -> "/z/" * r.id))
+    @test !occursin("data-htmxo-sort-keys", plain)
+    # refused: `value` would be a second, ignored source of the column's sort values
+    @test_throws ArgumentError Column("B"; cell = estimate, value = r -> r.mean,
+                                      sort_keys = interval_sort_keys(r -> r.mean, r -> r.q025, r -> r.q975))
+    # refused: explorer_table builds the cells, so it must compute the values (names alone sort by text)
+    @test_throws ArgumentError Column("B"; cell = estimate, sort_keys = interval_sort_keys(; texts = DE))
+    # refused by HTMXObjects: a menu of one order
+    @test_throws ArgumentError Column("B"; cell = estimate, sort_keys = ["Schätzwert" => r -> r.mean])
 end
 
 @testset "Builders render" begin
