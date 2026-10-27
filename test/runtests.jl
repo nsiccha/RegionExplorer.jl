@@ -174,6 +174,27 @@ end
                 Dict("properties" => Dict("AGS" => "01002"), "geometry" => Dict("type" => "MultiPolygon", "coordinates" => [sq(5, 5)]))]
     merged = merge_features_by_key(feats, "AGS")
     @test length(merged) == 2 && length(merged[1]["geometry"]["coordinates"]) == 2
+    # dissolve = true: each key as the union of its parts, a coarser level built from a finer one.
+    box(x0, y0, x1, y1) = [[[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]]
+    part(k, c) = Dict("properties" => Dict("K" => k, "name" => "part of $k"),
+                      "geometry" => Dict{String,Any}("type" => "Polygon", "coordinates" => c))
+    twice(r) = sum(r[i][1] * r[i+1][2] - r[i+1][1] * r[i][2] for i in 1:length(r)-1)
+    net_area(polys) = sum(twice(r) for p in polys for r in p) / 2
+    ring8 = [part("R", box(x, y, x + 1, y + 1)) for x in 0:2, y in 0:2 if (x, y) != (1, 1)]
+    tjunction = [part("T", box(0, 0, 2, 1)), part("T", box(0, 1, 1, 2)), part("T", box(1, 1, 2, 2))]
+    apart = [part("A", box(10, 0, 11, 1)), part("A", box(12, 0, 13, 1))]
+    dissolved = merge_features_by_key(vcat(ring8, tjunction, apart), "K"; dissolve = true)
+    d = Dict(f["properties"]["K"] => f["geometry"]["coordinates"] for f in dissolved)
+    @test length(d["R"]) == 1 && length(d["R"][1]) == 2 && net_area(d["R"]) ≈ 8   # around a gap: one polygon, one hole
+    @test length(d["T"]) == 1 && length(d["T"][1]) == 1 && net_area(d["T"]) ≈ 4   # borders need not share vertices
+    @test length(d["A"]) == 2 && net_area(d["A"]) ≈ 2                              # separate pieces stay separate
+    # RFC 7946: closed rings, outer counter-clockwise, holes clockwise.
+    @test all(r[1] == r[end] for v in values(d) for p in v for r in p)
+    @test all(twice(p[1]) > 0 && all(twice(h) < 0 for h in p[2:end]) for v in values(d) for p in v)
+    @test dissolved[1]["properties"]["name"] == "part of R" && dissolved[1]["geometry"]["type"] == "MultiPolygon"
+    @test dissolved == merge_features_by_key(vcat(ring8, tjunction, apart), "K"; dissolve = true)
+    # Without dissolve every part stays as it is.
+    @test length(merge_features_by_key(ring8, "K")[1]["geometry"]["coordinates"]) == 8
     geo = Dict{String,Any}("type" => "FeatureCollection", "features" => merged)
     @test length(geo_subset(geo, Set(["01002"]))["features"]) == 1
     spec = choropleth((AGS = ["01001", "01002"], share = [10.0, 20.0], district = ["A", "B"]), geo;
@@ -479,3 +500,5 @@ end
     badge = sprint(show, "text/html", simulated_badge())
     @test occursin("simulierte Daten", badge)
 end
+
+include("changelog.jl")

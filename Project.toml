@@ -1,14 +1,18 @@
 name = "RegionExplorer"
 uuid = "996b4b39-c76f-4245-bb50-b88788535eee"
-version = "0.1.0"
+version = "0.1.1"
 
 [deps]
 AlgebraOfVega = "a2420894-485a-4f42-a4fc-c4323ec6fb2b"
+GeoInterface = "cf35fbd7-0cd7-5166-be24-54bfbe79505f"
+GeometryOps = "3251bfac-6a57-4b6d-aa61-ac1fef2975ab"
 HTMXObjects = "b12ef442-5798-4353-80f3-9562b03a0cb6"
 Tables = "bd369af6-aec1-5ad0-b16a-f7cc5008161c"
 
 [compat]
 AlgebraOfVega = "0.2"
+GeoInterface = "1"
+GeometryOps = "0.1.47"
 HTMXObjects = "0.1"
 Tables = "1"
 julia = "1.10"
