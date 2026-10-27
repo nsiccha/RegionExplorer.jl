@@ -498,18 +498,33 @@ end
 const _LAYOUT_MODES = ("karte" => "Nur Karte", "beides" => "Karte und Ansicht", "ansicht" => "Nur Ansicht")
 
 """
-    explorer_layout(body; id, label="Anzeige:")
+    explorer_layout(body; id, label="Anzeige:", url=nothing, url_params=(;))
 
 The persistent frame of a region explorer: three toggle buttons, drawn as
 `switch_pills`, to show only the map, both, or only the view, and the zoom
 target `id` holding `body` (`region_body`). The split and the mode are
 remembered per browser; a zoom swaps the body only, so they survive it.
+
+`url_params` (HTMXObjects' declaration of the address parameters the zoom
+target shows: the level, e.g. `url_params(region = key => :key; values =
+(region = all_keys,))`, and what a `switch_pills` switches) and `url` (the
+fragment route that renders them from those request parameters, e.g.
+`base * "/region"` answering `/region?key=01`) let the address choose the view
+in the browser: when the page opens with other values in its address than it
+was rendered for, the zoom target loads them. In a static bundle, whose page
+file always holds the view it was exported at, a reload, a new tab or a shared
+link of a deeper level then shows that level.
 """
-explorer_layout(body; id, label = "Anzeige:") = h.div(class = "region-explorer", data_region_layout = "beides")(
-    h.p(class = "region-explorer-modes")(h.small(label), " ",
-        (h.button(text; type = "button", aria_pressed = mode == "beides" ? "true" : "false",
-                  data_region_mode = mode) for (mode, text) in _LAYOUT_MODES)...),
-    h.div(; id, class = "region-explorer-body")(body))
+function explorer_layout(body; id, label = "Anzeige:", url = nothing, url_params = (;))
+    isempty(url_params) == (url === nothing) || throw(ArgumentError("explorer_layout: give `url` and " *
+        "`url_params` together: the level the address names loads from `url` with the declared parameter"))
+    level = url === nothing ? (;) : (; hx_get = url, hx_trigger = "none", url_params...)
+    return h.div(class = "region-explorer", data_region_layout = "beides")(
+        h.p(class = "region-explorer-modes")(h.small(label), " ",
+            (h.button(text; type = "button", aria_pressed = mode == "beides" ? "true" : "false",
+                      data_region_mode = mode) for (mode, text) in _LAYOUT_MODES)...),
+        h.div(; id, class = "region-explorer-body", level...)(body))
+end
 
 """
     region_body(map, view; nav=(), view_id="region-explorer-view")

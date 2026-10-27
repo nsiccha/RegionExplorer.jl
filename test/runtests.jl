@@ -213,6 +213,18 @@ end
     # The modes are toggle buttons drawn as switch pills: the shown mode is aria-pressed.
     @test count("aria-pressed=\"true\"", page) == 1 && count("aria-pressed=\"false\"", page) == 2
     @test !occursin("outline", page)
+    @test !occursin("hx-get", page)   # no declaration: the frame loads nothing
+    # The address names the level: the zoom target loads it from `url` (a static
+    # bundle's page file opened at a deeper level's address).
+    addressed = html(explorer_layout(body; id = "r", url = "/region",
+                                     url_params = url_params(region = "01" => :key; values = (region = ["de", "01"],))))
+    frame = match(r"<div [^>]*id=\"r\"[^>]*>", addressed).match
+    @test occursin("hx-get=\"/region\"", frame) && occursin("hx-trigger=\"none\"", frame)
+    for (k, v) in pairs(url_params(region = "01" => :key; values = (region = ["de", "01"],)))
+        @test occursin(replace(string(k), "_" => "-") * "=", frame)
+    end
+    @test_throws ArgumentError explorer_layout(body; id = "r", url = "/region")
+    @test_throws ArgumentError explorer_layout(body; id = "r", url_params = url_params(region = "01"))
     assets = html(h.div(explorer_assets()...))
     @test occursin("setAttribute('aria-pressed'", assets) && !occursin("className", assets)
     @test occursin("--region-split", assets) && occursin("localStorage", assets) && occursin("htmx:afterSettle", assets)
