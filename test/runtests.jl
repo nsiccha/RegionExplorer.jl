@@ -25,6 +25,31 @@ using AlgebraOfVega
     @test !missingish(0.0)
 end
 
+@testset "German dates and times on charts" begin
+    pts = AlgebraOfVega.data((t = ["2026-10-26T15:00:00"], v = [1.0])) * AlgebraOfVega.mapping(:t, :v) *
+          AlgebraOfVega.visual(AlgebraOfVega.Makie.Scatter)
+    cfg = AlgebraOfVega.to_vegalite(pts * GERMAN * POINTER)["config"]
+    # d3's de-DE time locale names days and months …
+    time = cfg["locale"]["time"]
+    @test time["days"][1] == "Sonntag" && time["shortDays"][3] == "Di"
+    @test time["months"][3] == "März" && time["shortMonths"][3] == "Mrz" && time["shortMonths"][10] == "Okt"
+    @test length(time["days"]) == length(time["shortDays"]) == 7
+    @test length(time["months"]) == length(time["shortMonths"]) == 12
+    # … and German order and the 24-hour clock come from the formats, not the locale.
+    @test cfg["timeFormat"] == "%d.%m.%Y"
+    fmt = cfg["axisTemporal"]["format"]
+    @test fmt["hours"] == fmt["minutes"] == "%H:%M"
+    @test fmt["date"] == "%a %-d." && fmt["week"] == "%-d. %b" && fmt["month"] == "%B" && fmt["year"] == "%Y"
+    # The time locale sits beside the number locale, and POINTER merges in.
+    @test cfg["locale"]["number"]["decimal"] == ","
+    @test cfg["mark"]["cursor"] == "pointer"
+    # An app's own axis format on top replaces the per-spacing formats and keeps the rest.
+    own = AlgebraOfVega.config(config = Dict("axisTemporal" => Dict("format" => "%a %d.%m. %H:%M")))
+    cfg2 = AlgebraOfVega.to_vegalite(pts * GERMAN * own)["config"]
+    @test cfg2["axisTemporal"]["format"] == "%a %d.%m. %H:%M"
+    @test cfg2["locale"]["time"]["months"][3] == "März" && cfg2["timeFormat"] == "%d.%m.%Y"
+end
+
 @testset "Compact German numbers" begin
     # two significant digits, never cutting the unit's whole part; whole numbers below 10.000
     @test de_compact(76_200) == "76 Tsd."
