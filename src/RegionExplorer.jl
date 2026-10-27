@@ -8,11 +8,12 @@ module RegionExplorer
 
 using HTMXObjects
 import AlgebraOfVega as AoV
+import Tables
 
 export missingish, de_number, de_int, de_percent, de_signed_percent,
     de_compact, de_compact_interval, url_base, assets_prefix, risk_level, risk_inline, risk_badge, numcell,
     simulated_badge, GERMAN, POINTER, captioned, merge_features_by_key,
-    geo_subset, choropleth, ranking, Column, explorer_table, zoom_links, zoom_link, switch_pills, breadcrumb,
+    geo_subset, frame_box, choropleth, ranking, Column, explorer_table, zoom_links, zoom_link, switch_pills, breadcrumb,
     chart_click_script, explorer_layout, region_body, explorer_assets,
     glossary, kpi_tile, explorer_page
 
@@ -233,10 +234,193 @@ end
 geo_subset(geo, keep; key = "AGS") = Dict{String,Any}("type" => "FeatureCollection",
     "features" => Any[f for f in geo["features"] if f["properties"][key] in keep])
 
+# The features of a GeoJSON object: a FeatureCollection, a Feature, a bare
+# geometry or a vector of features.
+_features(g::AbstractVector) = g
+_features(g::AbstractDict) = _features(Val(Symbol(g["type"])), g)
+_features(::Val{:FeatureCollection}, g) = g["features"]
+_features(::Val{:Feature}, g) = Any[g]
+_features(::Val, g) = Any[Dict{String,Any}("type" => "Feature", "properties" => Dict{String,Any}(), "geometry" => g)]
+
+# Every (lon, lat) position of a GeoJSON object, passed to `f`.
+_positions(f, g::AbstractVector) = foreach(x -> _positions(f, x), g)
+_positions(f, g::AbstractDict) = _positions(f, Val(Symbol(g["type"])), g)
+_positions(f, ::Val{:FeatureCollection}, g) = _positions(f, g["features"])
+_positions(f, ::Val{:Feature}, g) = g["geometry"] === nothing ? nothing : _positions(f, g["geometry"])
+_positions(f, ::Val{:GeometryCollection}, g) = _positions(f, g["geometries"])
+_positions(f, ::Val, g) = _coords(f, g["coordinates"])
+_coords(f, c) = isempty(c) ? nothing : first(c) isa Real ? f(Float64(c[1]), Float64(c[2])) : foreach(x -> _coords(f, x), c)
+
+_merc_y(lat) = log(tan(π / 4 + deg2rad(lat) / 2))
+_merc_lat(y) = rad2deg(2 * atan(exp(y)) - π / 2)
+
+"""
+    frame_box(geo; margin = 0.12) -> Feature
+
+A box around the bounds of `geo` (a GeoJSON FeatureCollection, Feature,
+geometry or vector of features), widened on every side by `margin` times its
+longer side in Mercator units (so the margin is the same all round), as a
+GeoJSON MultiPoint Feature of its two corners. A projection fitted to it,
+`(; type = "mercator", fit = frame_box(region))`, shows the region filling the
+map with its surroundings at the edges; `choropleth` frames itself (`frame`).
+"""
+function frame_box(geo; margin = 0.12)
+    x0, x1, y0, y1 = Inf, -Inf, Inf, -Inf
+    _positions(geo) do lon, lat
+        x, y = deg2rad(lon), _merc_y(lat)
+        x0, x1, y0, y1 = min(x0, x), max(x1, x), min(y0, y), max(y1, y)
+    end
+    isfinite(x0) || throw(ArgumentError("frame_box: the geometry has no coordinates"))
+    (x1 > x0 || y1 > y0) || throw(ArgumentError("frame_box: the geometry is a single point, which a map cannot be fitted to"))
+    m = margin * max(x1 - x0, y1 - y0)
+    corner(x, y) = [rad2deg(x), _merc_lat(y)]
+    return Dict{String,Any}("type" => "Feature", "properties" => Dict{String,Any}(),
+        "geometry" => Dict{String,Any}("type" => "MultiPoint",
+                                       "coordinates" => [corner(x0 - m, y0 - m), corner(x1 + m, y1 + m)]))
+end
+
+# A projection fitted to `fit`, keeping the app's projection type and settings.
+_with_fit(p::Union{Symbol,AbstractString}, fit) = (; type = string(p), fit)
+_with_fit(p::NamedTuple, fit) = merge(p, (; fit))
+_with_fit(p::AbstractDict, fit) = merge(Dict{String,Any}(string(k) => v for (k, v) in p), Dict{String,Any}("fit" => fit))
+_with_fit(::Nothing, fit) = (; fit)
+
+# What the map is fitted to. `:auto` frames on the outline (or, without one, on
+# the coloured regions) when neighbours are drawn around them; without
+# neighbours it fits everything drawn, as a plain choropleth does.
+_frame_target(frame::Symbol, geo, context, outline) = frame === :auto ?
+    (context === nothing ? nothing : something(outline, geo)) : _bad_frame(frame)
+_frame_target(::Nothing, geo, context, outline) = nothing
+_frame_target(frame::Union{AbstractDict,AbstractVector}, geo, context, outline) = frame
+_frame_target(frame, geo, context, outline) = _bad_frame(frame)
+_bad_frame(frame) = throw(ArgumentError("choropleth: `frame` is :auto, nothing or a GeoJSON object to fit the map to; got $(repr(frame))"))
+
+# The neighbours drawn in grey: `(rows, geo)` or `(; rows, geo, key, tooltip)`.
+_context(::Nothing, key) = nothing
+_context(c::Tuple{Any,Any}, key) = _context((; rows = c[1], geo = c[2]), key)
+function _context(c::NamedTuple, key)
+    (haskey(c, :rows) && haskey(c, :geo)) || throw(ArgumentError("choropleth: `context` needs `rows` and `geo`; got $(keys(c))"))
+    extra = setdiff(keys(c), (:rows, :geo, :key, :tooltip))
+    isempty(extra) || throw(ArgumentError("choropleth: `context` takes rows, geo, key and tooltip; got $(Tuple(extra))"))
+    return (; key, tooltip = Any[], c...)
+end
+_context(c, key) = throw(ArgumentError("choropleth: `context` is `(rows, geo)` or `(; rows, geo, key, tooltip)`; got $(typeof(c))"))
+
+# A join key is a column name shared by both sides, or `data_column => geo_property`.
+_data_key(k::Pair) = first(k)
+_data_key(k) = k
+_geo_key(k::Pair) = string(last(k))
+_geo_key(k) = string(k)
+
+function _context_layer(c, proj; color, stroke, strokeWidth, clip)
+    return AoV.data(c.rows) * AoV.mapping(_data_key(c.key)) * AoV.geoshape(c.geo; key = c.key, projection = proj) *
+           AoV.visual(; color, stroke, strokeWidth, clip...) * AoV.config(encoding = Dict("tooltip" => c.tooltip))
+end
+
+# The outline is drawn unfilled (`fill = nothing`, Vega-Lite `fill: null`). A
+# transparent fill, and even `filled = false` (Vega-Lite then fills it
+# transparent to keep it interactive), would catch the hover and clicks meant
+# for the regions under it.
+function _outline_layer(outline, proj; color, width, clip)
+    feats = Any[Dict{String,Any}("type" => "Feature", "properties" => Dict{String,Any}("outline" => string(i)),
+                                 "geometry" => f["geometry"]) for (i, f) in enumerate(_features(outline))]
+    return AoV.data((; outline = [string(i) for i in eachindex(feats)])) * AoV.mapping(:outline) *
+           AoV.geoshape(feats; projection = proj) *
+           AoV.visual(; fill = nothing, stroke = color, strokeWidth = width, clip...) *
+           AoV.config(encoding = Dict("tooltip" => nothing))
+end
+
+# Signed area and first moments (area × centroid) of a ring, the vertices taken
+# relative to the first one for precision.
+function _ring_moments(ring)
+    x0, y0 = Float64(ring[1][1]), Float64(ring[1][2])
+    a = mx = my = 0.0
+    n = length(ring)
+    for i in 1:n
+        p, q = ring[i], ring[mod1(i + 1, n)]
+        xi, yi, xj, yj = p[1] - x0, p[2] - y0, q[1] - x0, q[2] - y0
+        c = xi * yj - xj * yi
+        a += c; mx += (xi + xj) * c; my += (yi + yj) * c
+    end
+    A = a / 2
+    return A, mx / 6 + A * x0, my / 6 + A * y0
+end
+
+function _mean_position(g)
+    sx = sy = 0.0; n = 0
+    _coords(g) do x, y
+        sx += x; sy += y; n += 1
+    end
+    return (sx / n, sy / n)
+end
+
+# The centroid of a polygon (outer ring minus holes, whatever their winding) and its area.
+function _polygon_centroid(rings)
+    area = mx = my = 0.0
+    for (k, ring) in enumerate(rings)
+        isempty(ring) && continue
+        a, x, y = _ring_moments(ring)
+        s = (k == 1 ? 1 : -1) * sign(a)
+        area += s * a; mx += s * x; my += s * y
+    end
+    return area > 0 ? ((mx / area, my / area), area) : (_mean_position(rings), 0.0)
+end
+
+# Where a region's name goes: the centroid of its largest polygon.
+_label_point(g::AbstractDict) = _label_point(Val(Symbol(g["type"])), g)
+_label_point(::Val{:Point}, g) = (Float64(g["coordinates"][1]), Float64(g["coordinates"][2]))
+_label_point(::Val{:Polygon}, g) = first(_polygon_centroid(g["coordinates"]))
+function _label_point(::Val{:MultiPolygon}, g)
+    cs = [_polygon_centroid(p) for p in g["coordinates"]]
+    return first(cs[argmax(last.(cs))])
+end
+function _label_point(::Val, g)
+    sx = sy = 0.0; n = 0
+    _positions(g) do x, y
+        sx += x; sy += y; n += 1
+    end
+    return (sx / n, sy / n)
+end
+
+# Each region's (lon, lat) label position, NaN where there is none.
+function _label_positions(cols, ::Nothing, geo, gk)
+    pts = Dict(string(f["properties"][_geo_key(gk)]) => _label_point(f["geometry"])
+               for f in _features(geo) if f["geometry"] !== nothing)
+    ps = [get(pts, string(k), (NaN, NaN)) for k in cols[_data_key(gk)]]
+    return first.(ps), last.(ps)
+end
+_label_positions(cols, at::Tuple{Symbol,Symbol}, geo, gk) =
+    ([missingish(v) ? NaN : Float64(v) for v in cols[at[1]]], [missingish(v) ? NaN : Float64(v) for v in cols[at[2]]])
+_label_positions(cols, at, geo, gk) = throw(ArgumentError("choropleth: `label_at` is `(:lon_column, :lat_column)`; got $(repr(at))"))
+
+# Region names in dark type over a white halo (the same text stroked white
+# beneath), legible on every fill; a double name breaks at its hyphen. Each
+# label carries its region's row, so hovering or clicking it acts as on the region.
+function _label_layers(values, geo, gk, labels, label_at, tooltip; clip)
+    cols = Tables.columntable(values)
+    for c in (labels, (label_at === nothing ? () : label_at)...)
+        haskey(cols, c) || throw(ArgumentError("choropleth: no column :$c in `values` (columns: $(join(keys(cols), ", ")))"))
+    end
+    lon, lat = _label_positions(cols, label_at, geo, gk)
+    keep = [i for i in eachindex(lon) if isfinite(lon[i]) && isfinite(lat[i]) && !missingish(cols[labels][i])]
+    rows = merge(map(c -> c[keep], cols),
+                 (; label_lon = lon[keep], label_lat = lat[keep],
+                    label_text = [replace(string(t), "-" => "-\n") for t in cols[labels][keep]]))
+    text(; kw...) = AoV.visual(AoV.Makie.Text; fontsize = 11, font = :bold, align = (:center, :center),
+                               lineBreak = "\n", clip..., kw...)
+    base = AoV.data(rows) * AoV.mapping(:label_lon, :label_lat; text = :label_text)
+    tip = AoV.config(encoding = Dict("tooltip" => tooltip))
+    return base * text(; color = "#ffffff", stroke = "#ffffff", strokeWidth = 3, strokeOpacity = 0.85) * tip +
+           base * text(; color = "#111111") * tip
+end
+
 """
     choropleth(values, geo; key=:AGS, color, tooltip=[], height=440,
                color_scale=(; colormap=:blues), geoshape_kw=(;), stroke="white",
-               strokeWidth=0.75)
+               strokeWidth=0.75, marks=nothing,
+               context=nothing, context_color="#d9d9d9",
+               outline=nothing, outline_color="#c0392b", outline_width=2.5,
+               frame=:auto, frame_margin=0.12, labels=nothing, label_at=nothing)
 
 Regions of `geo` (a GeoJSON FeatureCollection) coloured by a column of
 `values`, joined on `key`. `color` is an AoV mapping pair such as
@@ -244,13 +428,43 @@ Regions of `geo` (a GeoJSON FeatureCollection) coloured by a column of
 sits below the map. Clickable (`POINTER`) with German numbers (`GERMAN`). To
 zoom, pass `geo_subset(geo, keys)` and the matching rows. `marks` adds layers
 on the map, e.g. points at longitude/latitude (`mapping(:lon, :lat) * visual(Scatter)`).
+
+A region among its neighbours:
+
+- `context = (rows, geo)` (or `(; rows, geo, key = key, tooltip = [])`) draws
+  the neighbouring regions in grey (`context_color`) below the coloured ones;
+  a click on one gives its row.
+- `outline` (GeoJSON, e.g. `geo_subset(level_geo, Set([k]))`) draws the
+  selected region's border on top, unfilled, so it never catches the hover
+  and clicks of the regions under it.
+- `frame` is what the map is fitted to, with `frame_margin` around it
+  (`frame_box`): `:auto` frames on the outline (or the coloured regions)
+  when `context` is drawn, and fits everything otherwise; `nothing` always
+  fits everything; a GeoJSON object frames on it. A framed map clips its own
+  layers at its edges; give `marks` layers `visual(...; clip = true)` too. A
+  geoshape layer in `marks` must use the same projection
+  (`(; type = "mercator", fit = frame_box(...))`).
+- `labels = :name` writes that column on each region, in dark type over a
+  white halo, at the centroid of the region's largest polygon, or at
+  `label_at = (:lon, :lat)` columns of `values`.
 """
 function choropleth(values, geo; key = :AGS, color, tooltip = Any[], height = 440,
                     color_scale = (; colormap = :blues), geoshape_kw = (;),
-                    stroke = "white", strokeWidth = 0.75, marks = nothing)
-    polygons = AoV.data(values) * AoV.mapping(key; color) * AoV.geoshape(geo; geoshape_kw...) *
-               AoV.visual(; stroke, strokeWidth) * AoV.config(encoding = Dict("tooltip" => tooltip))
-    layers = marks === nothing ? polygons : polygons + marks
+                    stroke = "white", strokeWidth = 0.75, marks = nothing,
+                    context = nothing, context_color = "#d9d9d9",
+                    outline = nothing, outline_color = "#c0392b", outline_width = 2.5,
+                    frame = :auto, frame_margin = 0.12, labels = nothing, label_at = nothing)
+    ctx = _context(context, key)
+    target = _frame_target(frame, geo, ctx, outline)
+    proj = get(geoshape_kw, :projection, :mercator)
+    target === nothing || (proj = _with_fit(proj, frame_box(target; margin = frame_margin)))
+    clip = target === nothing ? (;) : (; clip = true)
+    polygons = AoV.data(values) * AoV.mapping(key; color) * AoV.geoshape(geo; merge(geoshape_kw, (; projection = proj))...) *
+               AoV.visual(; stroke, strokeWidth, clip...) * AoV.config(encoding = Dict("tooltip" => tooltip))
+    layers = ctx === nothing ? polygons : _context_layer(ctx, proj; color = context_color, stroke, strokeWidth, clip) + polygons
+    outline === nothing || (layers = layers + _outline_layer(outline, proj; color = outline_color, width = outline_width, clip))
+    labels === nothing || (layers = layers + _label_layers(values, geo, get(geoshape_kw, :key, key), labels, label_at, tooltip; clip))
+    marks === nothing || (layers = layers + marks)
     return layers * AoV.config(height = height, scales = AoV.scales(Color = color_scale),
                                config = Dict("legend" => Dict("orient" => "bottom", "titleLimit" => 0,
                                                               "gradientLength" => 260))) * POINTER * GERMAN

@@ -82,6 +82,30 @@ most one entry is current. The pills wrap in a narrow map column, and the
 layout's "Anzeige:" modes look the same. The styles come with
 `explorer_assets()`.
 
+### A region among its neighbours
+
+A drill-down map shows the selected region large, in its surroundings:
+
+```julia
+choropleth(units, unit_geo; color = :share => "Anteil (%)",
+           context = (; rows = neighbours, geo = level_geo, tooltip = [Dict("field" => "name")]),
+           outline = geo_subset(level_geo, Set([selected])),
+           labels = :name)
+```
+
+`context` draws the neighbouring regions in grey below the coloured ones (a
+click on one gives its row, so the app can zoom there), and `outline` draws
+the selected region's border on top. The outline is unfilled (Vega-Lite
+`fill: null`), so the regions under it keep their tooltips, table hover link
+and clicks. With `context` the map frames itself on the outline (`frame =
+:auto`): every layer shares one projection fitted to `frame_box(outline)`, the
+outline's bounds plus a 12 % margin (`frame_margin`) on every side, and every
+layer is clipped at the map's edges. `frame = nothing` fits everything drawn;
+any GeoJSON object frames on it. Without `context`, an outline marks the
+region on the full map. `labels` writes a column on each region in dark type
+over a white halo, at the centroid of the region's largest polygon (or at
+`label_at = (:lon, :lat)`), a double name broken at its hyphen.
+
 ### Large numbers in German
 
 `de_compact` writes a large count with a German abbreviation, never an SI
