@@ -21,7 +21,9 @@ checkout like the other unregistered ecosystem packages.
 ### Every drill-down level has an address
 
 A zoom link, a breadcrumb step and a map click that zooms swap the next level
-in place, and put that level's page address in the address bar. Reload, a
+in place, and put that level's page address in the address bar. The window
+stays where it is: nothing in the zoom target is the browser's scroll anchor,
+so a swap does not push the page down by the new level's height. Reload, a
 shared URL, a new tab (middle- or Ctrl/Cmd-click) and Back reach the level.
 Each `zoom_links` entry names two addresses:
 
