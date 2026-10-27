@@ -11,6 +11,17 @@ floor, for example `[compat] RegionExplorer = "0.1.1"`, so an environment that
 pins an older RegionExplorer commit is refused when it resolves instead of
 failing at run time.
 
+## 0.1.2
+
+- `GERMAN` writes dates and times in German: day and month names from d3's
+  de-DE time locale (`Montag`, `Okt`, `März`), time axes with the 24-hour clock
+  and the day before the month (`15:00`, `Di 6.`, `11. Okt`, `März`, `2026`),
+  and tooltip and text dates as `26.10.2026`. Before, a chart ending in
+  `* GERMAN` showed `03 PM`, `Oct 11`, `February` and `Oct 26, 2026`. An
+  explicit axis or field `format` still wins. A tooltip field with a
+  `timeUnit` keeps Vega-Lite's own format, so give it a `format`. Snag
+  `charts-with-a-te-0b71b114`.
+
 ## 0.1.1
 
 - `merge_features_by_key(features, key; dissolve = true)` draws each key as the
