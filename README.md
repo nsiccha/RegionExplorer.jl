@@ -71,6 +71,24 @@ instead, and the last digit is that uncertainty's decade:
 writes the unit once, "60–103 Tsd.", "0,9–1,2 Mio.". A table cell keeps the
 exact value as its sort key (`numcell(de_compact(x), x)`).
 
+### An estimate column sorts by each part
+
+A `Column` whose cell shows an estimate with its interval
+("440 Tsd. (410–480 Tsd.)") sorts by the estimate, either bound or the
+interval's width, picked from a `▾` menu in its header. `sort_keys` names the
+orders; HTMXObjects' `interval_sort_keys` gives the usual five:
+
+```julia
+DE = table_texts(:de)
+Column("Beschäftigte"; cell = r -> string(de_compact(r.mean), " (", de_compact_interval(r.q025, r.q975), ")"),
+       help = "Schätzwert mit 95-%-Intervall",
+       sort_keys = interval_sort_keys(r -> r.mean, r -> r.q025, r -> r.q975; texts = DE))
+```
+
+`explorer_table` writes each row's values on its cell, so such a column has no
+`value`. Other orders are `name => row -> value` pairs, at least two, the
+first the default.
+
 ## Tests
 
 ```sh

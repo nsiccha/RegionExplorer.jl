@@ -427,13 +427,20 @@ end
 # --- The explorer table -------------------------------------------------------------
 
 """
-    Column(label; cell, value=nothing, help=nothing, summary=nothing)
+    Column(label; cell, value=nothing, help=nothing, summary=nothing, sort_keys=())
 
 One column of an `explorer_table`. `cell(row)` renders the row's content (a
 string, a node or a tuple of them); `value(row)` is its numeric sort value
 (`nothing` sorts by the text). `summary` is the column's value in a group row,
 an HTMXObjects `ColumnSummary` (`:sum`, `:mean`, `:ratio`, …) that the browser
 recomputes for every grouping. `help` explains the column in its header (ⓘ).
+
+`sort_keys` gives a cell that combines several quantities (an estimate with its
+interval, `440 Tsd. (410–480 Tsd.)`) several sort orders, picked from a `▾`
+menu in the header: `name => row -> value` pairs, at least two, the first the
+column's default, or HTMXObjects' `interval_sort_keys(est, lo, hi; texts)` for
+the estimate, both bounds and the interval's width. The table writes each
+row's values on its cell, so such a column has no `value`.
 """
 struct Column
     label::String
@@ -441,12 +448,24 @@ struct Column
     value::Union{Nothing,Function}
     help::Union{Nothing,String}
     summary::Union{Nothing,HTMXObjects.ColumnSummary}
+    sort_keys::Vector{Pair{String,Any}}
 end
 
-Column(label; cell, value = nothing, help = nothing, summary = nothing) =
-    Column(label, cell, value, help, summary)
+function Column(label; cell, value = nothing, help = nothing, summary = nothing, sort_keys = ())
+    # HTMXObjects checks the keys (at least two named orders); only a column that has
+    # them needs an HTMXObjects with `sort_keys`.
+    keys = isempty(sort_keys) ? Pair{String,Any}[] : HTMXObjects.ColumnSpec(label; sort_keys).sort_keys
+    any(k -> last(k) === nothing, keys) && throw(ArgumentError(string("Column(", repr(label),
+        "): explorer_table computes each cell's sort values, so every sort key needs its function, ",
+        "`name => row -> value` or `interval_sort_keys(est, lo, hi; texts)`")))
+    isempty(keys) || value === nothing || throw(ArgumentError(string("Column(", repr(label),
+        "): `sort_keys` gives the column's sort values (the first key is its default order); drop `value`")))
+    return Column(label, cell, value, help, summary, keys)
+end
 
-_header(c::Column) = c.help === nothing ? c.label : HTMXObjects.ColumnSpec(c.label; help = c.help)
+_header(c::Column) = c.help === nothing && isempty(c.sort_keys) ? c.label :
+    isempty(c.sort_keys) ? HTMXObjects.ColumnSpec(c.label; help = c.help) :
+    HTMXObjects.ColumnSpec(c.label; help = c.help, sort_keys = c.sort_keys)
 _td(content, v) = v === nothing ? h.td(_splat(content)...) : numcell(content, v)
 _cell(c::Column, r) = _td(c.cell(r), c.value === nothing ? nothing : c.value(r))
 
