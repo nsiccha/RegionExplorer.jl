@@ -440,9 +440,9 @@ A region among its neighbours:
 - `frame` is what the map is fitted to, with `frame_margin` around it
   (`frame_box`): `:auto` frames on the outline (or the coloured regions)
   when `context` is drawn, and fits everything otherwise; `nothing` always
-  fits everything; a GeoJSON object frames on it. A framed map clips its own
-  layers at its edges; give `marks` layers `visual(...; clip = true)` too. A
-  geoshape layer in `marks` must use the same projection
+  fits everything; a GeoJSON object frames on it. A framed map clips every
+  layer at its edges, `marks` included. A geoshape layer in `marks` must use
+  the same projection
   (`(; type = "mercator", fit = frame_box(...))`).
 - `labels = :name` writes that column on each region, in dark type over a
   white halo, at the centroid of the region's largest polygon, or at
@@ -464,7 +464,7 @@ function choropleth(values, geo; key = :AGS, color, tooltip = Any[], height = 44
     layers = ctx === nothing ? polygons : _context_layer(ctx, proj; color = context_color, stroke, strokeWidth, clip) + polygons
     outline === nothing || (layers = layers + _outline_layer(outline, proj; color = outline_color, width = outline_width, clip))
     labels === nothing || (layers = layers + _label_layers(values, geo, get(geoshape_kw, :key, key), labels, label_at, tooltip; clip))
-    marks === nothing || (layers = layers + marks)
+    marks === nothing || (layers = layers + (isempty(clip) ? marks : marks * AoV.visual(; clip...)))
     return layers * AoV.config(height = height, scales = AoV.scales(Color = color_scale),
                                config = Dict("legend" => Dict("orient" => "bottom", "titleLimit" => 0,
                                                               "gradientLength" => 260))) * POINTER * GERMAN

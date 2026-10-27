@@ -240,11 +240,19 @@ end
     lab = Dict(r["AGS"] => r for r in ls[5]["data"]["values"])
     @test lab["a"]["label_text"] == "Nord-\nOst" && lab["a"]["key"] == "k-a"
     @test lab["a"]["label_lon"] ≈ 13.25 && lab["a"]["label_lat"] ≈ 52.25
+    # The app's marks are clipped at the map's edges too, each keeping its own plot type.
+    pts = AlgebraOfVega.data((lon = [13.2, 15.5], lat = [52.2, 52.4])) * AlgebraOfVega.mapping(:lon, :lat)
+    marks = pts * AlgebraOfVega.visual(AlgebraOfVega.Makie.Scatter; color = "red") +
+            pts * AlgebraOfVega.visual(AlgebraOfVega.Makie.Lines)
+    withmarks = lowered(choropleth(vals, units; color, context = (neighbours, level), outline = region, marks))["layer"]
+    @test [l["mark"]["type"] for l in withmarks[end-1:end]] == ["point", "line"]
+    @test withmarks[end-1]["mark"]["color"] == "red"
+    @test all(l -> l["mark"]["clip"] === true, withmarks)
 
     # Without neighbours an outline marks the region on the full map: nothing is fitted or clipped.
-    full = lowered(choropleth(vals, units; color, outline = geo_subset(units, Set(["a"]))))
+    full = lowered(choropleth(vals, units; color, outline = geo_subset(units, Set(["a"])), marks))
     @test full["layer"][2]["mark"]["fill"] === nothing
-    @test all(l -> !haskey(l["projection"], "fit") && !haskey(l["mark"], "clip"), full["layer"])
+    @test all(l -> !haskey(get(l, "projection", Dict()), "fit") && !(l["mark"] isa AbstractDict && haskey(l["mark"], "clip")), full["layer"])
     # frame = nothing keeps the neighbours and fits everything; a GeoJSON frame frames on it;
     # neighbours without an outline frame the coloured regions.
     nofit = lowered(choropleth(vals, units; color, context = (neighbours, level), outline = region, frame = nothing))
