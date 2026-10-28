@@ -11,6 +11,17 @@ floor, for example `[compat] RegionExplorer = "0.1.1"`, so an environment that
 pins an older RegionExplorer commit is refused when it resolves instead of
 failing at run time.
 
+## 0.1.7
+
+- `kpi_row(tiles...)` sets `kpi_tile`s side by side: as many as fit at 220 px
+  or more each, wrapping onto further rows, every tile as wide as the others,
+  1rem apart, the value at 1.4rem. Before, every app wrapped its tiles in a
+  grid of its own (ArbeitsplatzAtlas `.atlas-kpis`, SQKM `.sqkm-kpis`). The
+  layout comes with `explorer_assets()`. `kpi_tile`'s `<article>` now carries
+  the class `region-explorer-kpi`. An app's own tile rules stay in force,
+  since they select the tiles more specifically. Snag
+  `re-explorer-page-bb690150`.
+
 ## 0.1.6
 
 - `choropleth` labels a numeric colour legend from 10.000 on as compact German

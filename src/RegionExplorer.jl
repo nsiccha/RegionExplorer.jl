@@ -17,7 +17,7 @@ export missingish, de_number, de_int, de_percent, de_signed_percent,
     simulated_badge, GERMAN, POINTER, captioned, merge_features_by_key,
     geo_subset, frame_box, frame_neighbours, choropleth, ranking, Column, explorer_table, zoom_links, zoom_link, switch_pills, breadcrumb,
     chart_click_script, TOUCH_HINT, explorer_layout, region_body, explorer_assets,
-    glossary, kpi_tile, explorer_page
+    glossary, kpi_tile, kpi_row, explorer_page
 
 # --- Missing values ---------------------------------------------------------
 
@@ -1095,7 +1095,9 @@ region_body(map, view; nav = (), view_id = "region-explorer-view") = h.div(class
 # place. An `estimate_lines` cell puts its interval under the estimate by CSS,
 # not a `<br>`, so the table's search and CSV read the cell as one line; neither
 # part breaks inside (a narrow column broke "2,27 Mio. (2,18–2,37 Mio.)" over
-# five lines).
+# five lines). A `kpi_row` fits as many tiles side by side as are at least
+# 220 px wide; a tile in it drops Pico's article margin, the grid's gap spaces
+# them.
 const _LAYOUT_CSS = """
 p:is(.region-explorer-modes,.region-explorer-switch){display:flex;flex-wrap:wrap;align-items:center;gap:.3rem;margin-bottom:.5rem}
 p:is(.region-explorer-modes,.region-explorer-switch)>small{margin-right:.2rem}
@@ -1121,6 +1123,9 @@ a[data-region-zoom][aria-current]{font-weight:600}
 .region-explorer[data-region-layout="ansicht"] .region-explorer-grid{grid-template-columns:minmax(0,1fr)}
 .region-explorer-estimate>*{white-space:nowrap}
 .region-explorer-estimate>small{display:block}
+.region-explorer-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:1rem;margin:1rem 0}
+.region-explorer-kpis>.region-explorer-kpi{margin:0}
+.region-explorer-kpi>p{font-size:1.4rem;margin:.2rem 0}
 """
 
 # Divider drag (pointer and ←/→), the three layout modes, the remembered split
@@ -1232,8 +1237,17 @@ end
 
 kpi_tile(label, value, context...; simulated = false, badge_label = "simulierte Daten",
          badge_class = "region-explorer-sim") =
-    h.article(h.small(label, simulated ? simulated_badge(badge_label; class = badge_class) : ""),
+    h.article(class = "region-explorer-kpi")(h.small(label, simulated ? simulated_badge(badge_label; class = badge_class) : ""),
               h.p(value), h.small(context...))
+
+"""
+    kpi_row(tiles...)
+
+A row of `kpi_tile`s: as many side by side as fit at 220 px or more each,
+wrapping onto further rows, each tile as wide as the others. The layout comes
+with `explorer_assets()`.
+"""
+kpi_row(tiles...) = h.div(class = "region-explorer-kpis")(tiles...)
 
 # --- Page shell -------------------------------------------------------------------
 
