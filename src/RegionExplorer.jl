@@ -1251,24 +1251,33 @@ kpi_row(tiles...) = h.div(class = "region-explorer-kpis")(tiles...)
 
 # --- Page shell -------------------------------------------------------------------
 
-"""
-    explorer_page(content; title, head_title=title, nav=[], base="", assets="assets/vendor", extra_head=[])
+_html(x) = sprint(show, MIME"text/html"(), x)
 
-Pico page shell with deep-link-safe asset paths. `nav` is a vector of
-`label => href` pairs rendered as header navigation; `extra_head` carries the
-app's own head nodes (Vega head, table JS, styles, click script).
+"""
+    explorer_page(content; title, head_title=title, nav=[], base="", assets="assets/vendor",
+                  vega=(;), lang=<the route's __lang__, else "de">, error_texts=error_texts(:de),
+                  extra_head=[], kw...)
+
+HTMXObjects' `pico_page` with RegionExplorer's head and German defaults. The
+header's home link is `title` (bold) to `base * "/"`; `nav` holds `pico_page`'s
+navigation entries (`label => href`, `private(label => href)`, or elements),
+and the entry of the page being read gets `aria-current="page"`. `head_title`
+is the document's `<title>`. The head carries `explorer_assets()` and
+AlgebraOfVega's `vega_head(; vega...)` (`vega = nothing` leaves it out), then
+`extra_head`; an `extra_head` element identical to one of those is left out.
+Every other keyword (`footer`, `nav_label`, `skip_link`, `runtime`, `tables`,
+the library versions, …) goes to `pico_page`.
 """
 function explorer_page(content; title, head_title = title, nav = Pair[], base = "",
-                       assets = "assets/vendor", extra_head = Any[])
-    brand = h.ul(h.li(h.a(h.strong(title); href = base * "/")))
-    links = Any[h.li(h.a(label; href)) for (label, href) in nav]
-    nav_node = isempty(links) ? h.nav(brand) : h.nav(brand, h.ul(links...))
-    head = Any[h.title(head_title)]
-    append!(head, extra_head)
-    return HTMXObjects.htmx(h.header(class = "container")(nav_node),
-                            h.main(class = "container")(content);
-                            assets, pico_version = HTMXObjects._PICO_VERSION,
-                            extra_head = head)
+                       assets = "assets/vendor", vega = (;),
+                       lang = something(HTMXObjects.page_lang(), "de"),
+                       error_texts = HTMXObjects.error_texts(:de), extra_head = Any[], kw...)
+    own = Any[explorer_assets()...]
+    vega === nothing || append!(own, AoV.vega_head(; vega...))
+    rendered = Set(_html(x) for x in own)
+    head = vcat(own, Any[x for x in extra_head if _html(x) ∉ rendered])
+    return HTMXObjects.pico_page(content; brand = title => base * "/", nav, title = head_title,
+                                 assets, lang, error_texts, extra_head = head, kw...)
 end
 
 end # module RegionExplorer

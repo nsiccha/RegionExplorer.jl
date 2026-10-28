@@ -200,6 +200,23 @@ Column("Beschäftigte"; cell = r -> estimate_lines(r.q50, r.q025, r.q975),
 `value`. Other orders are `name => row -> value` pairs, at least two, the
 first the default.
 
+### The page frame
+
+`explorer_page` is HTMXObjects' `pico_page` with RegionExplorer's head and
+German defaults: the header's home link, the main navigation with the entry of
+the page being read marked `aria-current="page"`, a skip link and a footer;
+`<html lang="de">` unless the route declares a `__lang__`; German toasts
+(`error_texts(:de)`). The head brings `explorer_assets()` and AlgebraOfVega's
+`vega_head(; vega...)` itself:
+
+```julia
+explorer_page(content; title = "Arbeitsplatzatlas", base, assets,
+    nav = ["Karte" => base * "/", "Methodik" => base * "/methodik"],
+    footer = h.small("Datenbasis: …"), vega = (; source = :inline), runtime = :linked)
+```
+
+Every keyword it does not name goes to `pico_page`.
+
 ## Tests
 
 ```sh
