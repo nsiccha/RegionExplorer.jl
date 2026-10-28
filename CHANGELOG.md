@@ -11,6 +11,33 @@ floor, for example `[compat] RegionExplorer = "0.1.1"`, so an environment that
 pins an older RegionExplorer commit is refused when it resolves instead of
 failing at run time.
 
+## 0.1.6
+
+- `choropleth` labels a numeric colour legend from 10.000 on as compact German
+  numbers in `de_compact`'s units: "500 Tsd.", "1 Mio.", "1,5 Mio.", "2,5 Mrd.",
+  with up to four significant digits so neighbouring ticks stay apart ("102,5
+  Tsd."). Before, the legend wrote full numbers ("1.000.000"). Values below
+  10.000 and category legends keep Vega's own labels. Labels that would touch
+  are dropped (`labelOverlap = "greedy"`, 8 px apart). An app's own `labelExpr`
+  on the colour legend still wins.
+- `outline_color = :ink` draws the selected region's border in the page's text
+  colour in light and dark mode (AlgebraOfVega's ink). Before, `:ink` reached
+  Vega-Lite as the colour name "ink".
+- The neighbours' default `context_color` is a translucent grey,
+  `rgba(128,128,128,0.3)`: the same `#d9d9d9` on a white page, and a dim grey
+  instead of a bright patch on a dark one.
+- `frame_neighbours(level_geo, region; key, frame, margin, aspect)` gives the
+  keys of the other regions of a level that a map framed on `region` shows, for
+  `choropleth`'s `context` rows and the "Nachbarn:" zoom links, so the map and
+  the links name the same regions. It counts the frame box, plus what the map's
+  width/height ratio adds beside it (`aspect`, by default 0.7 to 1.6: the
+  explorer's map beside the view on desktop windows and on a phone in desktop
+  view), and tests each region's shape, not only its bounding box.
+- `TOUCH_HINT`: "Auf dem Touchscreen: Tippen zeigt, langes Drücken klickt.",
+  for the caption of a clickable chart (a tap shows the tooltip, a long press
+  clicks).
+- Snag `arbeitsplatzatla-f4a0fd53`, design decision `1uy0uxk`.
+
 ## 0.1.5
 
 - `estimate_lines(est, lo, hi; sd, sigdigits, from)` writes an estimate with

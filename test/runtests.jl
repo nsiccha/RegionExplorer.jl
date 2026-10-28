@@ -265,7 +265,16 @@ end
     @test vl["config"]["locale"]["number"]["decimal"] == ","
     @test vl["config"]["mark"]["cursor"] == "pointer"
     @test vl["config"]["legend"]["orient"] == "bottom"
+    @test vl["config"]["legend"]["labelOverlap"] == "greedy" && vl["config"]["legend"]["labelSeparation"] == 8
     @test any(t -> get(t, "field", "") == "district", vl["encoding"]["tooltip"])
+    # A numeric colour's legend writes compact German numbers ("500 Tsd.", "1,5 Mio."); a category keeps its own labels.
+    @test vl["encoding"]["color"]["legend"]["labelExpr"] == RegionExplorer._COMPACT_LEGEND_LABELS
+    for (label, color_scale) in ((:region => "Region", (; palette = ["#1b9e77", "#d95f02"])),
+                                 (:flag => "Flagge", (; colormap = :blues)))
+        cv = AlgebraOfVega.to_vegalite(choropleth((AGS = ["01001", "01002"], region = ["Nord", "Süd"], flag = [true, false]), geo;
+                                                  color = label, color_scale))
+        @test !haskey(get(cv["encoding"]["color"], "legend", Dict()), "labelExpr")
+    end
     # Marks on the map: points at longitude/latitude over the polygons.
     pts = AlgebraOfVega.data((lon = [0.5], lat = [0.5], name = ["P"])) * AlgebraOfVega.mapping(:lon, :lat) *
           AlgebraOfVega.visual(AlgebraOfVega.Makie.Scatter)
@@ -306,7 +315,8 @@ end
     mk = [l["mark"] for l in ls]
     # Bottom to top: the grey neighbours, the coloured regions, the outline, the names (halo, then type).
     @test [x["type"] for x in mk] == ["geoshape", "geoshape", "geoshape", "text", "text"]
-    @test mk[1]["fill"] == "#d9d9d9" && !haskey(mk[2], "fill")
+    # The neighbours' grey is translucent, so it reads as background on the light and the dark page.
+    @test mk[1]["fill"] == "rgba(128,128,128,0.3)" && !haskey(mk[2], "fill")
     @test any(t -> get(t, "field", "") == "name", ls[1]["encoding"]["tooltip"])
     # The outline is unfilled (fill: null), so it never catches the hover and clicks of the regions under it.
     @test haskey(mk[3], "fill") && mk[3]["fill"] === nothing && mk[3]["stroke"] == "#c0392b"
@@ -368,10 +378,46 @@ end
                             color, labels = :name, label_at = (:lon, :lat)))
     @test at["layer"][end]["data"]["values"][1]["label_lon"] == 13.1 && at["layer"][end]["data"]["values"][1]["label_lat"] == 52.4
 
+    # outline_color = :ink: the page's text colour in light and dark mode (AoV's aov-ink style), painted
+    # on the stroke of an unfilled shape that still lets clicks through (fill: null).
+    inked = lowered(choropleth(vals, units; color, context = (neighbours, level), outline = region, outline_color = :ink))
+    om = inked["layer"][3]["mark"]
+    @test om["fill"] === nothing && om["filled"] === false && om["style"] == "aov-ink" && !haskey(om, "stroke")
+    @test om["strokeWidth"] == 2.5 && om["clip"] === true && inked["config"]["style"]["aov-ink"]["color"] == "#333"
+    @test lowered(choropleth(vals, units; color, outline = region, outline_color = :purple))["layer"][2]["mark"]["stroke"] == "purple"
+
     @test_throws ArgumentError choropleth(vals, units; color, frame = "R")
     @test_throws ArgumentError choropleth(vals, units; color, context = (; rows = neighbours, geo = level, colour = "grey"))
     @test_throws ArgumentError choropleth(vals, units; color, context = (; rows = neighbours))
     @test_throws ArgumentError choropleth(vals, units; color, labels = :nope)
+end
+
+@testset "Neighbours a framed map shows" begin
+    ring(x0, y0, x1, y1) = [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]
+    feat(k, g) = Dict{String,Any}("type" => "Feature", "properties" => Dict{String,Any}("AGS" => k), "geometry" => g)
+    # Kreise of 1° longitude × 0.6° latitude (about square on the map at 52° N): R in the middle of a 7 × 7 grid.
+    cell(i, j) = Dict{String,Any}("type" => "Polygon", "coordinates" => [ring(13.0 + i, 52.0 + 0.6j, 14.0 + i, 52.6 + 0.6j)])
+    name(i, j) = (i, j) == (0, 0) ? "R" : "K$(i)_$(j)"
+    level = Dict{String,Any}("type" => "FeatureCollection", "features" => Any[feat(name(i, j), cell(i, j)) for j in -3:3 for i in -3:3])
+    ring1 = Set(name(i, j) for i in -1:1 for j in -1:1 if (i, j) != (0, 0))
+    # The frame box (R plus 12 %) meets the eight Kreise around R; the map's usual widths add no further one.
+    @test Set(frame_neighbours(level, "R")) == ring1 && !("R" in frame_neighbours(level, "R"))
+    @test frame_neighbours(level, "R") == [f["properties"]["AGS"] for f in level["features"] if f["properties"]["AGS"] in ring1]
+    # A map four times as wide as high also shows the next Kreise east and west, beside the box only.
+    @test Set(frame_neighbours(level, "R"; aspect = (0.7, 4.0))) == union(ring1, Set(name(i, j) for i in (-2, 2) for j in -1:1))
+    # Framed on another shape with the same bounds (the region's own units), the same Kreise.
+    units = Dict{String,Any}("type" => "FeatureCollection", "features" => Any[feat("a", Dict{String,Any}("type" => "Polygon",
+                "coordinates" => [ring(13.0, 52.0, 13.5, 52.6)])), feat("b", Dict{String,Any}("type" => "Polygon",
+                "coordinates" => [ring(13.5, 52.0, 14.0, 52.6)]))])
+    @test Set(frame_neighbours(level, "R"; frame = units)) == ring1
+    # A region counts by its shape: an L around the far corner, whose bounding box covers the whole map, is not shown.
+    ell = feat("L", Dict{String,Any}("type" => "Polygon", "coordinates" => [[[15.6, 50.0], [16.0, 50.0], [16.0, 54.6],
+                [10.0, 54.6], [10.0, 54.2], [15.6, 54.2], [15.6, 50.0]]]))
+    alone = Dict{String,Any}("type" => "FeatureCollection", "features" => Any[feat("R", cell(0, 0)), ell])
+    @test frame_neighbours(alone, "R") == String[]
+    @test_throws ArgumentError frame_neighbours(level, "nope")
+    @test_throws ArgumentError frame_neighbours(level, "R"; aspect = (2.0, 1.0))
+    @test TOUCH_HINT == "Auf dem Touchscreen: Tippen zeigt, langes Drücken klickt."
 end
 
 @testset "Geometry by address" begin

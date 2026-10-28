@@ -15,8 +15,8 @@ import Tables
 export missingish, de_number, de_int, de_percent, de_signed_percent,
     de_compact, de_compact_interval, de_compact_estimate, estimate_lines, url_base, assets_prefix, risk_level, risk_inline, risk_badge, numcell,
     simulated_badge, GERMAN, POINTER, captioned, merge_features_by_key,
-    geo_subset, frame_box, choropleth, ranking, Column, explorer_table, zoom_links, zoom_link, switch_pills, breadcrumb,
-    chart_click_script, explorer_layout, region_body, explorer_assets,
+    geo_subset, frame_box, frame_neighbours, choropleth, ranking, Column, explorer_table, zoom_links, zoom_link, switch_pills, breadcrumb,
+    chart_click_script, TOUCH_HINT, explorer_layout, region_body, explorer_assets,
     glossary, kpi_tile, explorer_page
 
 # --- Missing values ---------------------------------------------------------
@@ -406,6 +406,70 @@ function frame_box(geo; margin = 0.12)
                                        "coordinates" => [corner(x0 - m, y0 - m), corner(x1 + m, y1 + m)]))
 end
 
+"""
+    frame_neighbours(level_geo, region; key = "AGS", frame = nothing, margin = 0.12,
+                     aspect = (0.7, 1.6)) -> Vector{String}
+
+The keys of the other regions of `level_geo` (one level as parsed GeoJSON: a
+FeatureCollection or a vector of features) that a map framed on `region` shows:
+the neighbours to draw in grey around it (`choropleth`'s `context`) and to link
+in its "Nachbarn:" row, so the map and the links name the same regions.
+`region` is the selected region's key, `key` the property holding it.
+
+The map is framed as `choropleth` frames it: on `frame` (default: the region's
+own shape in `level_geo`; pass what you pass `choropleth` as `frame`) with
+`margin` (its `frame_margin`). It shows that box whole at every width, and
+beyond it, along one axis, what its width/height ratio adds; `aspect` is the
+range of ratios covered. The default covers the explorer's map beside the view
+on desktop windows (measured 0.9 to 1.5 for maps 440 to 560 px high) and on a
+phone in desktop view; the wider map of the "Karte" mode can show the page
+background beyond the regions listed. A region counts when its shape meets that
+area, not merely its bounding box. In the order of `level_geo`.
+"""
+function frame_neighbours(level_geo, region; key = "AGS", frame = nothing, margin = 0.12, aspect = (0.7, 1.6))
+    lo, hi = aspect
+    0 < lo <= hi || throw(ArgumentError("frame_neighbours: `aspect` is (lowest, highest) width/height ratio, 0 < lowest <= highest; got $(repr(aspect))"))
+    feats = _features(level_geo)
+    own(f) = string(get(f["properties"], string(key), nothing)) == string(region)
+    target = frame === nothing ? Any[f for f in feats if own(f)] : frame
+    isempty(_features(target)) && throw(ArgumentError(
+        "frame_neighbours: no feature of the level has $(key) = $(repr(string(region))), so there is nothing to frame on"))
+    areas = _shown_areas(frame_box(target; margin), lo, hi)
+    return String[string(f["properties"][string(key)]) for f in feats
+                  if !own(f) && get(f, "geometry", nothing) !== nothing && _meets(f["geometry"], areas)]
+end
+
+# What a map fitted to `box` shows at width/height ratios lo to hi, as two
+# (lon0, lat0, lon1, lat1) boxes: the box widened to the widest map, and the box
+# heightened to the tallest. A map shows the fitted box whole and adds to it
+# along one axis only, so every ratio in between shows a part of one of them.
+function _shown_areas(box, lo, hi)
+    (lon0, lat0), (lon1, lat1) = box["geometry"]["coordinates"]
+    x0, x1, y0, y1 = deg2rad(lon0), deg2rad(lon1), _merc_y(lat0), _merc_y(lat1)
+    w, h = x1 - x0, y1 - y0
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    wide, tall = max(w, hi * h) / 2, max(h, w / lo) / 2
+    lonlat(xa, ya, xb, yb) = (rad2deg(xa), _merc_lat(ya), rad2deg(xb), _merc_lat(yb))
+    return (lonlat(cx - wide, y0, cx + wide, y1), lonlat(x0, cy - tall, x1, cy + tall))
+end
+
+# Whether a GeoJSON geometry meets one of the (lon0, lat0, lon1, lat1) areas:
+# its bounding box first, then its shape (GeometryOps).
+function _meets(geom, areas)
+    a0, b0, a1, b1 = Inf, Inf, -Inf, -Inf
+    _positions(geom) do x, y
+        a0, b0, a1, b1 = min(a0, x), min(b0, y), max(a1, x), max(b1, y)
+    end
+    near = [r for r in areas if a0 <= r[3] && a1 >= r[1] && b0 <= r[4] && b1 >= r[2]]
+    isempty(near) && return false
+    shape = _gi_geometry(Val(Symbol(geom["type"])), geom)
+    shape === nothing && return true
+    return any(r -> GO.intersects(shape, _gi_polygon([[[r[1], r[2]], [r[3], r[2]], [r[3], r[4]], [r[1], r[4]]]])), near)
+end
+_gi_geometry(::Val{:Polygon}, g) = _gi_polygon(g["coordinates"])
+_gi_geometry(::Val{:MultiPolygon}, g) = GI.MultiPolygon([_gi_polygon(p) for p in g["coordinates"]])
+_gi_geometry(::Val, g) = nothing   # points and lines: their bounding box decides
+
 # A projection fitted to `fit`, keeping the app's projection type and settings.
 _with_fit(p::Union{Symbol,AbstractString}, fit) = (; type = string(p), fit)
 _with_fit(p::NamedTuple, fit) = merge(p, (; fit))
@@ -478,6 +542,10 @@ end
 # browser when `geo` is an address).
 _keyed_shapes(c, proj) = AoV.data(c.rows) * AoV.mapping(_data_key(c.key)) * AoV.geoshape(c.geo; key = c.key, projection = proj)
 
+# The neighbours' grey: translucent, so it reads as background on the light and
+# the dark page alike (on white it is #d9d9d9).
+const _CONTEXT_GREY = "rgba(128,128,128,0.3)"
+
 _context_layer(c, proj; color, stroke, strokeWidth, clip) =
     _keyed_shapes(c, proj) * AoV.visual(; color, stroke, strokeWidth, clip...) * AoV.config(encoding = Dict("tooltip" => c.tooltip))
 
@@ -486,7 +554,18 @@ _context_layer(c, proj; color, stroke, strokeWidth, clip) =
 # transparent to keep it interactive), would catch the hover and clicks meant
 # for the regions under it.
 _outlined(shapes, color, width, clip) =
-    shapes * AoV.visual(; fill = nothing, stroke = color, strokeWidth = width, clip...) * AoV.config(encoding = Dict("tooltip" => nothing))
+    shapes * AoV.visual(; fill = nothing, _outline_stroke(color)..., strokeWidth = width, clip...) *
+    AoV.config(encoding = Dict("tooltip" => nothing))
+
+# The outline's stroke: a colour, or `:ink`, the page's text colour in light and
+# dark mode (AoV's `color = :ink`, its `aov-ink` style). Vega-Lite paints a
+# mark's colour on its stroke only when the mark is unfilled, so `:ink` sets
+# `filled = false`; the explicit `fill = nothing` still keeps it from catching
+# clicks (`filled = false` alone would fill it transparent).
+_outline_stroke(color) = (; stroke = color)
+_outline_stroke(color::Symbol) = _outline_stroke(Val(color))
+_outline_stroke(::Val{:ink}) = (; filled = false, color = :ink)
+_outline_stroke(::Val{c}) where {c} = (; stroke = string(c))
 _outline_layer(o::NamedTuple, proj; color, width, clip) = _outlined(_keyed_shapes(o, proj), color, width, clip)
 function _outline_layer(outline, proj; color, width, clip)
     feats = Any[Dict{String,Any}("type" => "Feature", "properties" => Dict{String,Any}("outline" => string(i)),
@@ -602,18 +681,48 @@ function _name_layers(rows, text_col, at, geo, gk, tooltip; clip)
            base * text(; color = "#111111") * tip
 end
 
+# The colour legend of a numeric colour labels its values from 10.000 on as
+# compact German numbers in `de_compact`'s units, Tsd., Mio. or Mrd. ("500 Tsd.",
+# "1,5 Mio."), the unit picked again where rounding reaches the next one, with up
+# to four significant digits so neighbouring ticks stay apart ("102,5 Tsd."
+# between 102 and 103 Tsd. on a narrow scale). Below 10.000, a
+# category, and a tick Vega leaves blank (a log scale labels only some ticks)
+# keep Vega's own label, which GERMAN already writes in German at the precision
+# of the tick step. Vega-Lite reads `labelExpr` on the coloured layer's own
+# legend, not from the config.
+const _COMPACT_LEGEND_LABELS = join((
+    "isNumber(datum.value) && datum.label !== '' && abs(datum.value) >= 9999.5 ? (",
+    "abs(datum.value) >= 999950000 ? format(datum.value / 1e9, ',.4~r') + ' Mrd.' : ",
+    "abs(datum.value) >= 999950 ? format(datum.value / 1e6, ',.4~r') + ' Mio.' : ",
+    "format(datum.value / 1e3, ',.4~r') + ' Tsd.') : datum.label"))
+
+# The column a colour mapping (`:share`, `:share => "Anteil (%)"`, `:share => f => "…"`) reads.
+_color_column(c::Pair) = _color_column(first(c))
+_color_column(c::Symbol) = c
+_color_column(c::AbstractString) = Symbol(c)
+
+# Compact legend labels for a colour column of numbers (not of categories,
+# dates or flags, whose legends keep their own labels).
+function _color_legend(values, color)
+    col = Tables.getcolumn(Tables.columns(values), _color_column(color))
+    all(v -> missingish(v) || (v isa Real && !(v isa Bool)), col) || return Dict{String,Any}()
+    return Dict{String,Any}("color" => Dict("legend" => Dict("labelExpr" => _COMPACT_LEGEND_LABELS)))
+end
+
 """
     choropleth(values, geo; key=:AGS, color, tooltip=[], height=440,
                color_scale=(; colormap=:blues), geoshape_kw=(;), stroke="white",
                strokeWidth=0.75, marks=nothing,
-               context=nothing, context_color="#d9d9d9",
+               context=nothing, context_color="rgba(128,128,128,0.3)",
                outline=nothing, outline_color="#c0392b", outline_width=2.5,
                frame=:auto, frame_margin=0.12, labels=nothing, label_at=nothing)
 
 Regions of `geo` (a GeoJSON FeatureCollection, or its address, which the
 browser loads once) coloured by a column of `values`, joined on `key`. `color` is an AoV mapping pair such as
 `:share => "Anteil (%)"`; `tooltip` lists Vega-Lite tooltip entries. The legend
-sits below the map. Clickable (`POINTER`) with German numbers (`GERMAN`). To
+sits below the map; a numeric colour's legend writes its values from 10.000 on
+as compact German numbers ("500 Tsd.", "1,5 Mio."), and labels that would touch
+are dropped. Clickable (`POINTER`) with German numbers (`GERMAN`). To
 zoom, pass `geo_subset(geo, keys)` and the matching rows. `marks` adds layers
 on the map, e.g. points at longitude/latitude (`mapping(:lon, :lat) * visual(Scatter)`);
 a layer may carry its own `config(...)`, such as its own tooltip.
@@ -621,12 +730,15 @@ a layer may carry its own `config(...)`, such as its own tooltip.
 A region among its neighbours:
 
 - `context = (rows, geo)` (or `(; rows, geo, key = key, tooltip = [])`) draws
-  the neighbouring regions in grey (`context_color`) below the coloured ones;
-  a click on one gives its row.
+  the neighbouring regions in grey (`context_color`, translucent so it reads as
+  background on the light and the dark page) below the coloured ones; a click
+  on one gives its row.
 - `outline` (GeoJSON, e.g. `geo_subset(level_geo, Set([k]))`, or like
   `context` `(rows, geo)` / `(; rows, geo, key = key)`, the rows naming the
   outlined regions) draws the selected region's border on top, unfilled, so
   it never catches the hover and clicks of the regions under it.
+  `outline_color` is a colour, or `:ink`: the page's text colour in light and
+  dark mode.
 - `frame` is what the map is fitted to, with `frame_margin` around it
   (`frame_box`): `:auto` frames on the outline (or the coloured regions)
   when `context` is drawn, and fits everything otherwise; `nothing` always
@@ -650,7 +762,7 @@ the spec. What needs coordinates on the server then comes from the app:
 function choropleth(values, geo; key = :AGS, color, tooltip = Any[], height = 440,
                     color_scale = (; colormap = :blues), geoshape_kw = (;),
                     stroke = "white", strokeWidth = 0.75, marks = nothing,
-                    context = nothing, context_color = "#d9d9d9",
+                    context = nothing, context_color = _CONTEXT_GREY,
                     outline = nothing, outline_color = "#c0392b", outline_width = 2.5,
                     frame = :auto, frame_margin = 0.12, labels = nothing, label_at = nothing)
     ctx = _context(context, key)
@@ -660,14 +772,18 @@ function choropleth(values, geo; key = :AGS, color, tooltip = Any[], height = 44
     target === nothing || (proj = _with_fit(proj, frame_box(target; margin = frame_margin)))
     clip = target === nothing ? (;) : (; clip = true)
     polygons = AoV.data(values) * AoV.mapping(key; color) * AoV.geoshape(geo; merge(geoshape_kw, (; projection = proj))...) *
-               AoV.visual(; stroke, strokeWidth, clip...) * AoV.config(encoding = Dict("tooltip" => tooltip))
+               AoV.visual(; stroke, strokeWidth, clip...) *
+               AoV.config(encoding = merge(Dict{String,Any}("tooltip" => tooltip), _color_legend(values, color)))
     layers = ctx === nothing ? polygons : _context_layer(ctx, proj; color = context_color, stroke, strokeWidth, clip) + polygons
     outline === nothing || (layers = layers + _outline_layer(outline, proj; color = outline_color, width = outline_width, clip))
     labels === nothing || (layers = layers + _label_layers(values, geo, get(geoshape_kw, :key, key), labels, label_at, tooltip; clip))
     marks === nothing || (layers = layers + (isempty(clip) ? marks : marks * AoV.visual(; clip...)))
+    # A colour legend's labels that would touch are dropped (`labelOverlap`),
+    # keeping at least 8 px between the ones shown.
     return layers * AoV.config(height = height, scales = AoV.scales(Color = color_scale),
                                config = Dict("legend" => Dict("orient" => "bottom", "titleLimit" => 0,
-                                                              "gradientLength" => 260))) * POINTER * GERMAN
+                                                              "gradientLength" => 260, "labelOverlap" => "greedy",
+                                                              "labelSeparation" => 8))) * POINTER * GERMAN
 end
 
 """
@@ -775,6 +891,16 @@ breadcrumb(entries; target) = h.nav(aria_label = "breadcrumb", class = "region-e
 _js_string(s) = "\"" * replace(string(s), "\\" => "\\\\", "\"" => "\\\"") * "\""
 
 # --- Chart clicks: update the table in place --------------------------------------
+
+"""
+    TOUCH_HINT
+
+How a clickable chart works on a touch screen, in German: a tap shows a mark's
+tooltip, a long press is the click (AlgebraOfVega's touch input, which writes
+no hint of its own). Put it in the chart's caption beside your sentence about
+what a click does.
+"""
+const TOUCH_HINT = "Auf dem Touchscreen: Tippen zeigt, langes Drücken klickt."
 
 """
     chart_click_script(routes) -> String
