@@ -15,8 +15,8 @@ import Tables
 export missingish, de_number, de_int, de_percent, de_signed_percent,
     de_compact, de_compact_interval, de_compact_estimate, estimate_lines, url_base, assets_prefix, risk_level, risk_inline, risk_badge, numcell,
     simulated_badge, GERMAN, POINTER, captioned, merge_features_by_key,
-    geo_subset, frame_box, choropleth, ranking, Column, explorer_table, zoom_links, zoom_link, switch_pills, breadcrumb,
-    chart_click_script, explorer_layout, region_body, explorer_assets,
+    geo_subset, frame_box, frame_neighbours, choropleth, ranking, Column, explorer_table, zoom_links, zoom_link, switch_pills, breadcrumb,
+    chart_click_script, TOUCH_HINT, explorer_layout, region_body, explorer_assets,
     glossary, kpi_tile, explorer_page
 
 # --- Missing values ---------------------------------------------------------
@@ -405,6 +405,70 @@ function frame_box(geo; margin = 0.12)
         "geometry" => Dict{String,Any}("type" => "MultiPoint",
                                        "coordinates" => [corner(x0 - m, y0 - m), corner(x1 + m, y1 + m)]))
 end
+
+"""
+    frame_neighbours(level_geo, region; key = "AGS", frame = nothing, margin = 0.12,
+                     aspect = (0.7, 1.6)) -> Vector{String}
+
+The keys of the other regions of `level_geo` (one level as parsed GeoJSON: a
+FeatureCollection or a vector of features) that a map framed on `region` shows:
+the neighbours to draw in grey around it (`choropleth`'s `context`) and to link
+in its "Nachbarn:" row, so the map and the links name the same regions.
+`region` is the selected region's key, `key` the property holding it.
+
+The map is framed as `choropleth` frames it: on `frame` (default: the region's
+own shape in `level_geo`; pass what you pass `choropleth` as `frame`) with
+`margin` (its `frame_margin`). It shows that box whole at every width, and
+beyond it, along one axis, what its width/height ratio adds; `aspect` is the
+range of ratios covered. The default covers the explorer's map beside the view
+on desktop windows (measured 0.9 to 1.5 for maps 440 to 560 px high) and on a
+phone in desktop view; the wider map of the "Karte" mode can show the page
+background beyond the regions listed. A region counts when its shape meets that
+area, not merely its bounding box. In the order of `level_geo`.
+"""
+function frame_neighbours(level_geo, region; key = "AGS", frame = nothing, margin = 0.12, aspect = (0.7, 1.6))
+    lo, hi = aspect
+    0 < lo <= hi || throw(ArgumentError("frame_neighbours: `aspect` is (lowest, highest) width/height ratio, 0 < lowest <= highest; got $(repr(aspect))"))
+    feats = _features(level_geo)
+    own(f) = string(get(f["properties"], string(key), nothing)) == string(region)
+    target = frame === nothing ? Any[f for f in feats if own(f)] : frame
+    isempty(_features(target)) && throw(ArgumentError(
+        "frame_neighbours: no feature of the level has $(key) = $(repr(string(region))), so there is nothing to frame on"))
+    areas = _shown_areas(frame_box(target; margin), lo, hi)
+    return String[string(f["properties"][string(key)]) for f in feats
+                  if !own(f) && get(f, "geometry", nothing) !== nothing && _meets(f["geometry"], areas)]
+end
+
+# What a map fitted to `box` shows at width/height ratios lo to hi, as two
+# (lon0, lat0, lon1, lat1) boxes: the box widened to the widest map, and the box
+# heightened to the tallest. A map shows the fitted box whole and adds to it
+# along one axis only, so every ratio in between shows a part of one of them.
+function _shown_areas(box, lo, hi)
+    (lon0, lat0), (lon1, lat1) = box["geometry"]["coordinates"]
+    x0, x1, y0, y1 = deg2rad(lon0), deg2rad(lon1), _merc_y(lat0), _merc_y(lat1)
+    w, h = x1 - x0, y1 - y0
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    wide, tall = max(w, hi * h) / 2, max(h, w / lo) / 2
+    lonlat(xa, ya, xb, yb) = (rad2deg(xa), _merc_lat(ya), rad2deg(xb), _merc_lat(yb))
+    return (lonlat(cx - wide, y0, cx + wide, y1), lonlat(x0, cy - tall, x1, cy + tall))
+end
+
+# Whether a GeoJSON geometry meets one of the (lon0, lat0, lon1, lat1) areas:
+# its bounding box first, then its shape (GeometryOps).
+function _meets(geom, areas)
+    a0, b0, a1, b1 = Inf, Inf, -Inf, -Inf
+    _positions(geom) do x, y
+        a0, b0, a1, b1 = min(a0, x), min(b0, y), max(a1, x), max(b1, y)
+    end
+    near = [r for r in areas if a0 <= r[3] && a1 >= r[1] && b0 <= r[4] && b1 >= r[2]]
+    isempty(near) && return false
+    shape = _gi_geometry(Val(Symbol(geom["type"])), geom)
+    shape === nothing && return true
+    return any(r -> GO.intersects(shape, _gi_polygon([[[r[1], r[2]], [r[3], r[2]], [r[3], r[4]], [r[1], r[4]]]])), near)
+end
+_gi_geometry(::Val{:Polygon}, g) = _gi_polygon(g["coordinates"])
+_gi_geometry(::Val{:MultiPolygon}, g) = GI.MultiPolygon([_gi_polygon(p) for p in g["coordinates"]])
+_gi_geometry(::Val, g) = nothing   # points and lines: their bounding box decides
 
 # A projection fitted to `fit`, keeping the app's projection type and settings.
 _with_fit(p::Union{Symbol,AbstractString}, fit) = (; type = string(p), fit)
@@ -827,6 +891,16 @@ breadcrumb(entries; target) = h.nav(aria_label = "breadcrumb", class = "region-e
 _js_string(s) = "\"" * replace(string(s), "\\" => "\\\\", "\"" => "\\\"") * "\""
 
 # --- Chart clicks: update the table in place --------------------------------------
+
+"""
+    TOUCH_HINT
+
+How a clickable chart works on a touch screen, in German: a tap shows a mark's
+tooltip, a long press is the click (AlgebraOfVega's touch input, which writes
+no hint of its own). Put it in the chart's caption beside your sentence about
+what a click does.
+"""
+const TOUCH_HINT = "Auf dem Touchscreen: Tippen zeigt, langes Drücken klickt."
 
 """
     chart_click_script(routes) -> String

@@ -26,7 +26,17 @@ failing at run time.
 - The neighbours' default `context_color` is a translucent grey,
   `rgba(128,128,128,0.3)`: the same `#d9d9d9` on a white page, and a dim grey
   instead of a bright patch on a dark one.
-- Snag `arbeitsplatzatla-f4a0fd53`.
+- `frame_neighbours(level_geo, region; key, frame, margin, aspect)` gives the
+  keys of the other regions of a level that a map framed on `region` shows, for
+  `choropleth`'s `context` rows and the "Nachbarn:" zoom links, so the map and
+  the links name the same regions. It counts the frame box, plus what the map's
+  width/height ratio adds beside it (`aspect`, by default 0.7 to 1.6: the
+  explorer's map beside the view on desktop windows and on a phone in desktop
+  view), and tests each region's shape, not only its bounding box.
+- `TOUCH_HINT`: "Auf dem Touchscreen: Tippen zeigt, langes Drücken klickt.",
+  for the caption of a clickable chart (a tap shows the tooltip, a long press
+  clicks).
+- Snag `arbeitsplatzatla-f4a0fd53`, design decision `1uy0uxk`.
 
 ## 0.1.5
 

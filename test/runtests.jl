@@ -392,6 +392,34 @@ end
     @test_throws ArgumentError choropleth(vals, units; color, labels = :nope)
 end
 
+@testset "Neighbours a framed map shows" begin
+    ring(x0, y0, x1, y1) = [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]
+    feat(k, g) = Dict{String,Any}("type" => "Feature", "properties" => Dict{String,Any}("AGS" => k), "geometry" => g)
+    # Kreise of 1° longitude × 0.6° latitude (about square on the map at 52° N): R in the middle of a 7 × 7 grid.
+    cell(i, j) = Dict{String,Any}("type" => "Polygon", "coordinates" => [ring(13.0 + i, 52.0 + 0.6j, 14.0 + i, 52.6 + 0.6j)])
+    name(i, j) = (i, j) == (0, 0) ? "R" : "K$(i)_$(j)"
+    level = Dict{String,Any}("type" => "FeatureCollection", "features" => Any[feat(name(i, j), cell(i, j)) for j in -3:3 for i in -3:3])
+    ring1 = Set(name(i, j) for i in -1:1 for j in -1:1 if (i, j) != (0, 0))
+    # The frame box (R plus 12 %) meets the eight Kreise around R; the map's usual widths add no further one.
+    @test Set(frame_neighbours(level, "R")) == ring1 && !("R" in frame_neighbours(level, "R"))
+    @test frame_neighbours(level, "R") == [f["properties"]["AGS"] for f in level["features"] if f["properties"]["AGS"] in ring1]
+    # A map four times as wide as high also shows the next Kreise east and west, beside the box only.
+    @test Set(frame_neighbours(level, "R"; aspect = (0.7, 4.0))) == union(ring1, Set(name(i, j) for i in (-2, 2) for j in -1:1))
+    # Framed on another shape with the same bounds (the region's own units), the same Kreise.
+    units = Dict{String,Any}("type" => "FeatureCollection", "features" => Any[feat("a", Dict{String,Any}("type" => "Polygon",
+                "coordinates" => [ring(13.0, 52.0, 13.5, 52.6)])), feat("b", Dict{String,Any}("type" => "Polygon",
+                "coordinates" => [ring(13.5, 52.0, 14.0, 52.6)]))])
+    @test Set(frame_neighbours(level, "R"; frame = units)) == ring1
+    # A region counts by its shape: an L around the far corner, whose bounding box covers the whole map, is not shown.
+    ell = feat("L", Dict{String,Any}("type" => "Polygon", "coordinates" => [[[15.6, 50.0], [16.0, 50.0], [16.0, 54.6],
+                [10.0, 54.6], [10.0, 54.2], [15.6, 54.2], [15.6, 50.0]]]))
+    alone = Dict{String,Any}("type" => "FeatureCollection", "features" => Any[feat("R", cell(0, 0)), ell])
+    @test frame_neighbours(alone, "R") == String[]
+    @test_throws ArgumentError frame_neighbours(level, "nope")
+    @test_throws ArgumentError frame_neighbours(level, "R"; aspect = (2.0, 1.0))
+    @test TOUCH_HINT == "Auf dem Touchscreen: Tippen zeigt, langes Drücken klickt."
+end
+
 @testset "Geometry by address" begin
     lowered(spec) = AlgebraOfVega.JSON.parse(AlgebraOfVega.JSON.json(AlgebraOfVega.to_vegalite(spec)))
     flat(c) = Float64[x for p in c for x in p]

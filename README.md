@@ -107,6 +107,17 @@ column on each region in dark type over a white halo, at the centroid of the
 region's largest polygon (or at `label_at = (:lon, :lat)`), a double name
 broken at its hyphen.
 
+Which neighbours to draw: `frame_neighbours(level_geo, selected)` gives the
+keys of the regions the framed map shows (the frame box, plus what the map's
+width adds beside it, by shape, not bounding box). Use them for `context`'s
+rows and for the "Nachbarn:" zoom links, since a map click zooms through the
+link of the same key. Pass it the `frame` and margin you pass `choropleth`.
+The neighbours are a translucent grey and `outline_color = :ink` draws the
+border in the page's text colour, so the map reads on light and dark pages. A
+numeric colour legend writes compact German numbers ("500 Tsd.", "1,5 Mio.").
+On a touch screen a tap shows a tooltip and a long press clicks; `TOUCH_HINT`
+says so in German for the caption.
+
 ### Geometry by address
 
 Any of a map's geometries can be its address instead of the parsed GeoJSON:
