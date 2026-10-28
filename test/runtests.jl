@@ -634,4 +634,65 @@ end
     @test occursin(".region-explorer-kpi>p{font-size:1.4rem", css)
 end
 
+# A site on explorer_page: the shell marks the nav entry of the request's page,
+# and a subtree that declares its own language gets it.
+@htmx struct ShellTestEnglish
+    __lang__ = "en"
+    @get index() = h.p("english")
+end
+
+@htmx struct ShellTestApp
+    __page__(content) = let base = url_base(__prefix__)
+        explorer_page(content; title = "Probe", base, assets = :cdn, footer = h.small("Datenbasis"),
+                      nav = ["Karte" => base * "/", "Methodik" => base * "/modell", "Begriffe" => base * "/#begriffe"])
+    end
+    @get index() = h.p("start")
+    @get modell(sub::String = "") = h.p("modell ", sub)
+    @include en = ShellTestEnglish()
+end
+
+@testset "Page shell" begin
+    once(head) = html(h.div(head...))
+    page = html(explorer_page(h.p("Inhalt"); title = "Kita-Aufsicht SH", head_title = "Kita-Aufsicht Schleswig-Holstein",
+                              base = "/p/X", nav = ["Karte" => "/p/X/", "Methodik" => "/p/X/modell"],
+                              footer = h.small("Datenbasis"),
+                              extra_head = Any[vega_head()..., explorer_assets()..., h.style("x{}")]))
+    @test occursin("<html lang=\"de\"", page)
+    @test occursin("<title>Kita-Aufsicht Schleswig-Holstein</title>", page)
+    @test count("<title>Kita", page) == 1
+    @test occursin("<a href=\"/p/X/\"><strong>Kita-Aufsicht SH</strong></a>", page)
+    @test occursin("<nav aria-label=\"Hauptnavigation\">", page) && occursin("Zum Inhalt springen", page)
+    @test occursin("<li><a href=\"/p/X/modell\">Methodik</a></li>", page)
+    @test occursin("<main class=\"container\" id=\"main\"><p>Inhalt</p></main>", page)
+    @test occursin("<footer class=\"container\"><small>Datenbasis</small></footer>", page)
+    # German framework words (toasts, the loading line).
+    @test occursin("Anfrage fehlgeschlagen", page) && occursin("Wird geladen…", page)
+    @test !occursin("Anfrage fehlgeschlagen", html(explorer_page(h.p("x"); title = "T", error_texts = nothing)))
+    # RegionExplorer's head and AoV's come once, also when the app still lists them,
+    # and the app's own head stays.
+    @test count(".region-explorer-grid{", page) == count(".region-explorer-grid{", once(explorer_assets()))
+    @test count("vega-embed", page) == count("vega-embed", once(vega_head()))
+    @test occursin("<style>x{}</style>", page)
+    inline = html(explorer_page(h.p("x"); title = "T", vega = (; source = :inline),
+                                extra_head = vega_head(; source = :inline)))
+    @test count("vega-embed", inline) == count("vega-embed", once(vega_head(; source = :inline)))
+    @test !occursin("vega-embed", html(explorer_page(h.p("x"); title = "T", vega = nothing)))
+    @test occursin("pico.min.css", page) && !occursin("HTMXObjects._PICO", page)
+    # refused by HTMXObjects' pico_page: a page has one <title>, and head_title is it
+    @test_throws ArgumentError explorer_page(h.p("x"); title = "T", extra_head = Any[h.title("Zweiter")])
+
+    route!(ShellTestApp())
+    current(body) = [m.match for m in eachmatch(r"<a href=\"[^\"]*\" aria-current=\"page\">[^<]*", body)]
+    answer(url; kw...) = String(dispatch(:GET, url; kw...).body)
+    @test current(answer("/")) == ["<a href=\"/\" aria-current=\"page\">Karte"]
+    @test current(answer("/modell")) == ["<a href=\"/modell\" aria-current=\"page\">Methodik"]
+    @test current(answer("/modell/annahmen")) == ["<a href=\"/modell\" aria-current=\"page\">Methodik"]
+    prefixed = answer("/modell"; headers = ["X-Forwarded-Prefix" => "/p/Probe"])
+    @test current(prefixed) == ["<a href=\"/p/Probe/modell\" aria-current=\"page\">Methodik"]
+    @test occursin("<a href=\"/p/Probe/\"><strong>Probe</strong></a>", prefixed)
+    english = answer("/en")
+    @test occursin("<html lang=\"en\"", english) && isempty(current(english))
+    @test occursin("<footer class=\"container\"><small>Datenbasis</small></footer>", english)
+end
+
 include("changelog.jl")

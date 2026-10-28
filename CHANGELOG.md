@@ -11,6 +11,34 @@ floor, for example `[compat] RegionExplorer = "0.1.1"`, so an environment that
 pins an older RegionExplorer commit is refused when it resolves instead of
 failing at run time.
 
+## 0.1.8
+
+- `explorer_page` is HTMXObjects' `pico_page` with RegionExplorer's head and
+  German defaults (needs HTMXObjects 0.1.23, now the `[compat]` floor):
+  - The navigation marks the entry of the page being read with
+    `aria-current="page"`, is labelled "Hauptnavigation", and a "Zum Inhalt
+    springen" skip link leads to `<main>`. `nav` also takes
+    `private(label => href)` entries and elements.
+  - `footer = …` adds the page's footer (`<footer class="container">`).
+  - The page is `<html lang="de">` unless the route declares a `__lang__`;
+    `lang = …` sets it.
+  - The framework's words (failed-request toasts, the loading line) are German,
+    `error_texts = error_texts(:de)`; pass the app's own `error_texts` instead.
+  - The head carries `explorer_assets()` and AlgebraOfVega's
+    `vega_head(; vega...)` by itself: `vega = (; source = :vendor, …)` passes
+    AoV's options, `vega = nothing` leaves it out. An `extra_head` element
+    identical to one of those is left out.
+  - Every other keyword goes to `pico_page` (`runtime = :linked`, `tables`,
+    `nav_label`, `skip_link`, the library versions, …). Pico is `pico_page`'s
+    (the pinned 2.1.1 under vendor assets), no longer
+    `HTMXObjects._PICO_VERSION`.
+- **Breaking:** an app that passes its own `vega_head(…)` in `extra_head` with
+  other options than `vega` (SQKM: `vega_head(; source = :inline)`) gets two
+  Vega heads. Move the options to `vega = (; source = :inline)` and drop the
+  `vega_head` from `extra_head`, or pass `vega = nothing`. An `h.title` in
+  `extra_head` now throws: `head_title` is the page's `<title>`.
+- Snag `re-explorer-page-bb690150`.
+
 ## 0.1.7
 
 - `kpi_row(tiles...)` sets `kpi_tile`s side by side: as many as fit at 220 px
