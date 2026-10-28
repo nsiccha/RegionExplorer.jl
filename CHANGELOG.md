@@ -11,6 +11,15 @@ floor, for example `[compat] RegionExplorer = "0.1.1"`, so an environment that
 pins an older RegionExplorer commit is refused when it resolves instead of
 failing at run time.
 
+## 0.1.3
+
+- A framed `choropleth` accepts `marks` whose layers carry their own
+  `config(...)`, such as a per-layer tooltip: each is clipped at the map's
+  edges and keeps its config. Before, such marks threw
+  `MethodError: no method matching *(::AlgebraOfVega.VegaSpec, ::AlgebraOfGraphics.Layer)`
+  on a framed map. Needs AlgebraOfVega 0.2.5, now the `[compat]` floor. Snag
+  `re-choropleth-ro-0da52da3`.
+
 ## 0.1.2
 
 - `GERMAN` writes dates and times in German: day and month names from d3's

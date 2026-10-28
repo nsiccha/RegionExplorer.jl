@@ -550,7 +550,8 @@ browser loads once) coloured by a column of `values`, joined on `key`. `color` i
 `:share => "Anteil (%)"`; `tooltip` lists Vega-Lite tooltip entries. The legend
 sits below the map. Clickable (`POINTER`) with German numbers (`GERMAN`). To
 zoom, pass `geo_subset(geo, keys)` and the matching rows. `marks` adds layers
-on the map, e.g. points at longitude/latitude (`mapping(:lon, :lat) * visual(Scatter)`).
+on the map, e.g. points at longitude/latitude (`mapping(:lon, :lat) * visual(Scatter)`);
+a layer may carry its own `config(...)`, such as its own tooltip.
 
 A region among its neighbours:
 
