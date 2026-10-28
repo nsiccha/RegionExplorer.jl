@@ -13,7 +13,7 @@ import GeometryOps as GO
 import Tables
 
 export missingish, de_number, de_int, de_percent, de_signed_percent,
-    de_compact, de_compact_interval, url_base, assets_prefix, risk_level, risk_inline, risk_badge, numcell,
+    de_compact, de_compact_interval, de_compact_estimate, url_base, assets_prefix, risk_level, risk_inline, risk_badge, numcell,
     simulated_badge, GERMAN, POINTER, captioned, merge_features_by_key,
     geo_subset, frame_box, choropleth, ranking, Column, explorer_table, zoom_links, zoom_link, switch_pills, breadcrumb,
     chart_click_script, explorer_layout, region_body, explorer_assets,
@@ -108,17 +108,57 @@ function de_compact(x; sd = nothing, sigdigits = 2, from = 10_000)
     return _with_unit(_compact_text(x, e, d), name)
 end
 
+# The standard deviation of a normal 95 % interval this wide: the uncertainty
+# an interval without its own `sd` is rounded at.
+_interval_sd(lo, hi) = (Float64(hi) - Float64(lo)) / (2 * 1.959964)
+
+# Unit and rounding for an interval and its estimate: the unit of the largest
+# magnitude `a`, the last digit at the decade of `sd`, else of the sd the
+# interval's width implies (`sigdigits` only for a reversed interval). One
+# digit more while two different bounds would still read the same, never finer
+# than whole units.
+function _interval_scale(a, lo, hi, sd, sigdigits, from)
+    s = missingish(sd) || sd <= 0 ? _interval_sd(lo, hi) : sd
+    e, name, d = _compact_scale(a, s, sigdigits, from)
+    while d < e && _compact_text(lo, e, d) == _compact_text(hi, e, d)
+        d += 1
+    end
+    return e, name, d
+end
+
 """
     de_compact_interval(lo, hi; sd = nothing, sigdigits = 2, from = 10_000)
 
 An interval written like `de_compact`, the unit once: both bounds in the larger
-bound's unit and rounded at the same place, "60–103 Tsd.", "0,9–1,2 Mio.",
-"850–1.200".
+bound's unit and rounded at the same place, the decade of `sd`, or without one
+of the sd a 95 % interval of this width has, `(hi - lo) / 3.92`:
+"60–100 Tsd.", "1,37–1,43 Mio.", "850–1.200". Two different bounds never read
+the same. An interval of zero width is an exact value, written once in full
+("1.397.680").
 """
 function de_compact_interval(lo, hi; sd = nothing, sigdigits = 2, from = 10_000)
     (missingish(lo) || missingish(hi)) && return "–"
-    e, name, d = _compact_scale(max(abs(Float64(lo)), abs(Float64(hi))), sd, sigdigits, from)
+    lo == hi && return de_int(lo)
+    e, name, d = _interval_scale(max(abs(Float64(lo)), abs(Float64(hi))), lo, hi, sd, sigdigits, from)
     return _with_unit(_compact_text(lo, e, d) * "–" * _compact_text(hi, e, d), name)
+end
+
+"""
+    de_compact_estimate(est, lo, hi; sd = nothing, sigdigits = 2, from = 10_000)
+
+An estimate with its interval in one text, "1,40 Mio. (1,37–1,43 Mio.)": all
+three in one unit and rounded at one place, `de_compact_interval`'s. An interval
+of zero width is an exact value, written once in full ("1.397.680"); without
+an interval it is `de_compact(est; sd, sigdigits, from)`.
+"""
+function de_compact_estimate(est, lo, hi; sd = nothing, sigdigits = 2, from = 10_000)
+    missingish(est) && return "–"
+    (missingish(lo) || missingish(hi)) && return de_compact(est; sd, sigdigits, from)
+    lo == hi && return de_int(est)
+    a = max(abs(Float64(est)), abs(Float64(lo)), abs(Float64(hi)))
+    e, name, d = _interval_scale(a, lo, hi, sd, sigdigits, from)
+    return _with_unit(_compact_text(est, e, d), name) * " (" *
+           _with_unit(_compact_text(lo, e, d) * "–" * _compact_text(hi, e, d), name) * ")"
 end
 
 # --- URL helpers (proxy-safe) -----------------------------------------------

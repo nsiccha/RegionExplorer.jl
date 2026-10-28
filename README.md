@@ -161,8 +161,13 @@ stays whole ("9.870"). It keeps two significant digits (`sigdigits`) but never
 cuts the unit's whole part ("263 Tsd."). An estimate passes its uncertainty
 instead, and the last digit is that uncertainty's decade:
 `de_compact(76_200; sd = 11_000)` is "80 Tsd.". `de_compact_interval(lo, hi)`
-writes the unit once, "60–103 Tsd.", "0,9–1,2 Mio.". A table cell keeps the
-exact value as its sort key (`numcell(de_compact(x), x)`).
+writes the unit once and rounds both bounds at one place: the decade of `sd`,
+or without one of the sd a 95 % interval of that width has, `(hi - lo) / 3.92`:
+"60–100 Tsd.", "1,37–1,43 Mio.". Two different bounds never read the same, and
+an interval of zero width is an exact value, written once in full ("1.397.680").
+`de_compact_estimate(est, lo, hi)` writes an estimate with its interval, all
+three in one unit and at that place: "1,40 Mio. (1,37–1,43 Mio.)". A table cell
+keeps the exact value as its sort key (`numcell(de_compact(x), x)`).
 
 ### An estimate column sorts by each part
 
@@ -173,7 +178,7 @@ orders; HTMXObjects' `interval_sort_keys` gives the usual five:
 
 ```julia
 DE = table_texts(:de)
-Column("Beschäftigte"; cell = r -> string(de_compact(r.q50), " (", de_compact_interval(r.q025, r.q975), ")"),
+Column("Beschäftigte"; cell = r -> de_compact_estimate(r.q50, r.q025, r.q975),
        help = "Median mit 95-%-Intervall",
        sort_keys = interval_sort_keys(r -> r.q50, r -> r.q025, r -> r.q975; texts = DE))
 ```

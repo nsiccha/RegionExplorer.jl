@@ -11,6 +11,22 @@ floor, for example `[compat] RegionExplorer = "0.1.1"`, so an environment that
 pins an older RegionExplorer commit is refused when it resolves instead of
 failing at run time.
 
+## 0.1.4
+
+- `de_compact_estimate(est, lo, hi; sd, sigdigits, from)` writes an estimate
+  with its interval in one text, all three in one unit and rounded at one
+  place: "1,40 Mio. (1,37–1,43 Mio.)". An interval of zero width gives the
+  exact value in full ("1.397.680"); missing bounds give `de_compact(est)`.
+- `de_compact_interval(lo, hi)` without `sd` rounds both bounds at the decade
+  of the sd a 95 % interval of that width has, `(hi - lo) / 3.92`, instead of
+  two significant digits of the larger bound. A narrow interval no longer
+  collapses ("1,4–1,4 Mio." is now "1,37–1,43 Mio."), and a wide one no longer
+  shows digits its width does not support ("60–103 Tsd." is now
+  "60–100 Tsd.", "0,9–1,2 Mio." is now "0,90–1,20 Mio."). Two different bounds
+  never read the same, also with an `sd`, and an interval of zero width is
+  written once in full ("1.397.680", was "1,4–1,4 Mio."). Pass `sd` for an
+  interval other than 95 %. Snag `writing-an-estim-a1af4244`.
+
 ## 0.1.3
 
 - A framed `choropleth` accepts `marks` whose layers carry their own
