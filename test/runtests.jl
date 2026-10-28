@@ -621,6 +621,17 @@ end
     @test occursin("Rohquote", html) && occursin("g-test", html)
     badge = sprint(show, "text/html", simulated_badge())
     @test occursin("simulierte Daten", badge)
+    # A row of tiles: the grid's class around the tiles, in order, each tile classed.
+    row = sprint(show, "text/html", kpi_row(kpi_tile("Gemeinden", "10.786", "in 400 Kreisen"),
+                                            kpi_tile("Messorte", "1.700", "simuliert"; simulated = true)))
+    @test startswith(row, "<div class=\"region-explorer-kpis\"><article class=\"region-explorer-kpi\">")
+    @test count("<article class=\"region-explorer-kpi\">", row) == 2
+    @test findfirst("Gemeinden", row).start < findfirst("Messorte", row).start
+    @test occursin("<p>10.786</p>", row) && occursin("simulierte Daten", row)
+    # Its layout ships with explorer_assets().
+    css = sprint(show, "text/html", h.div(explorer_assets()...))
+    @test occursin(".region-explorer-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr))", css)
+    @test occursin(".region-explorer-kpi>p{font-size:1.4rem", css)
 end
 
 include("changelog.jl")
