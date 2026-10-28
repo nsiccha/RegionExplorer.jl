@@ -11,6 +11,17 @@ floor, for example `[compat] RegionExplorer = "0.1.1"`, so an environment that
 pins an older RegionExplorer commit is refused when it resolves instead of
 failing at run time.
 
+## 0.1.5
+
+- `estimate_lines(est, lo, hi; sd, sigdigits, from)` writes an estimate with
+  its interval as a table cell: the estimate, and under it the interval in
+  small type ("2,27 Mio." over "(2,18–2,37 Mio.)"), each kept on one line in
+  every column width. The numbers are `de_compact_estimate`'s, and so is the
+  cell's text, so the table's search and ⬇ CSV read it as one line. Before, a
+  narrow `explorer_table` column broke `de_compact_estimate`'s one string at
+  every space and after the dash, over up to five lines. The layout comes with
+  `explorer_assets()`. Snag `writing-estimate-935fa952`.
+
 ## 0.1.4
 
 - `de_compact_estimate(est, lo, hi; sd, sigdigits, from)` writes an estimate

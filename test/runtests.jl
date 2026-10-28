@@ -106,6 +106,21 @@ end
     @test de_compact_estimate(1_397_680, 1_397_680, 1_397_680) == "1.397.680"
     @test de_compact_estimate(76_200, missing, 103_000) == "76 Tsd."
     @test de_compact_estimate(missing, 60_100, 103_000) == "–"
+    # As a table cell: the estimate over the interval, the same texts as
+    # de_compact_estimate (snag writing-estimate-935fa952).
+    cell = sprint(show, "text/html", estimate_lines(2_270_000, 2_180_000, 2_370_000))
+    @test cell == "<span class=\"region-explorer-estimate\"><span>2,27 Mio.</span> <small>(2,18–2,37 Mio.)</small></span>"
+    for (est, lo, hi) in ((1_397_680, 1_366_534, 1_428_887), (979_463, 979_125, 1_009_172), (8_957, 7_426, 10_681),
+                          (76_200, 60_100, 103_000), (490, 420, 610), (-1_200, -2_500, 300))
+        text = replace(sprint(show, "text/html", estimate_lines(est, lo, hi)), r"<[^>]*>" => "")
+        @test text == de_compact_estimate(est, lo, hi)
+    end
+    @test sprint(show, "text/html", estimate_lines(1_397_680, 1_366_534, 1_428_887; sd = 1_000)) ==
+          "<span class=\"region-explorer-estimate\"><span>1,398 Mio.</span> <small>(1,367–1,429 Mio.)</small></span>"
+    # Without an interval the cell is the number alone.
+    @test estimate_lines(1_397_680, 1_397_680, 1_397_680) == "1.397.680"
+    @test estimate_lines(76_200, missing, 103_000) == "76 Tsd."
+    @test estimate_lines(missing, 60_100, 103_000) == "–"
 end
 
 @testset "URL helpers" begin
@@ -477,6 +492,9 @@ end
     # scroll anchor, and the target keeps its height while a progress
     # placeholder stands in for the new level (snag a-zoom-throws-th-308e7682).
     @test occursin(".region-explorer-body{overflow-anchor:none}", assets)
+    # An estimate_lines cell: the interval under the estimate, neither part broken.
+    @test occursin(".region-explorer-estimate>*{white-space:nowrap}", assets)
+    @test occursin(".region-explorer-estimate>small{display:block}", assets)
     @test occursin("class=\"region-explorer-body\"", page)
     @test occursin("t.style.minHeight = t.offsetHeight", assets) && occursin("z.style.minHeight = ''", assets)
     vl = AlgebraOfVega.to_vegalite(ranking((district = ["A", "B"], share = [10.0, 30.0], key = ["a", "b"]);
@@ -514,7 +532,7 @@ end
     rows = [(id = "Z1", land = "Berlin", name = "Mitte", mean = 440_000.0, q025 = 410_000.0, q975 = 480_000.0),
             (id = "Z2", land = "Berlin", name = "Pankow", mean = 76_200.0, q025 = 60_000.0, q975 = 103_000.0),
             (id = "Z3", land = "Hamburg", name = "Altona", mean = missing, q025 = missing, q975 = missing)]
-    estimate(r) = de_compact_estimate(r.mean, r.q025, r.q975)
+    estimate(r) = estimate_lines(r.mean, r.q025, r.q975)
     columns = [Column("Gebiet"; cell = r -> r.name),
                Column("Beschäftigte"; cell = estimate, help = "Schätzwert mit 95-%-Intervall",
                       sort_keys = interval_sort_keys(r -> r.mean, r -> r.q025, r -> r.q975; texts = DE),
@@ -531,7 +549,8 @@ end
         @test occursin(sort_attr(h.td(; interval_sort_values(440_000.0, 410_000.0, 480_000.0)...)), t)
         @test occursin(sort_attr(h.td(; interval_sort_values(76_200.0, 60_000.0, 103_000.0)...)), t)
         @test occursin(sort_attr(h.td(; interval_sort_values(missing, missing, missing)...)), t)
-        @test occursin("440 Tsd. (410–480 Tsd.)", t) && occursin("80 Tsd. (60–100 Tsd.)", t)
+        @test occursin("<span>440 Tsd.</span> <small>(410–480 Tsd.)</small>", t)
+        @test occursin("<span>80 Tsd.</span> <small>(60–100 Tsd.)</small>", t)
     end
     # The reader's key comes back through default_sort.
     t = html(explorer_table(rows; columns, key = r -> r.id, id = "t-sortkey-default", detail_url = r -> "/z/" * r.id,

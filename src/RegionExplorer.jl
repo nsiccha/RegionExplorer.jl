@@ -13,7 +13,7 @@ import GeometryOps as GO
 import Tables
 
 export missingish, de_number, de_int, de_percent, de_signed_percent,
-    de_compact, de_compact_interval, de_compact_estimate, url_base, assets_prefix, risk_level, risk_inline, risk_badge, numcell,
+    de_compact, de_compact_interval, de_compact_estimate, estimate_lines, url_base, assets_prefix, risk_level, risk_inline, risk_badge, numcell,
     simulated_badge, GERMAN, POINTER, captioned, merge_features_by_key,
     geo_subset, frame_box, choropleth, ranking, Column, explorer_table, zoom_links, zoom_link, switch_pills, breadcrumb,
     chart_click_script, explorer_layout, region_body, explorer_assets,
@@ -143,22 +143,47 @@ function de_compact_interval(lo, hi; sd = nothing, sigdigits = 2, from = 10_000)
     return _with_unit(_compact_text(lo, e, d) * "–" * _compact_text(hi, e, d), name)
 end
 
+# The texts of an estimate and of its interval, "1,40 Mio." and
+# "(1,37–1,43 Mio.)", in one unit and rounded at one place; the interval is
+# `nothing` where the estimate stands alone (missing, exact, no interval).
+function _compact_estimate_parts(est, lo, hi, sd, sigdigits, from)
+    missingish(est) && return "–", nothing
+    (missingish(lo) || missingish(hi)) && return de_compact(est; sd, sigdigits, from), nothing
+    lo == hi && return de_int(est), nothing
+    a = max(abs(Float64(est)), abs(Float64(lo)), abs(Float64(hi)))
+    e, name, d = _interval_scale(a, lo, hi, sd, sigdigits, from)
+    return _with_unit(_compact_text(est, e, d), name),
+           "(" * _with_unit(_compact_text(lo, e, d) * "–" * _compact_text(hi, e, d), name) * ")"
+end
+
 """
     de_compact_estimate(est, lo, hi; sd = nothing, sigdigits = 2, from = 10_000)
 
 An estimate with its interval in one text, "1,40 Mio. (1,37–1,43 Mio.)": all
 three in one unit and rounded at one place, `de_compact_interval`'s. An interval
 of zero width is an exact value, written once in full ("1.397.680"); without
-an interval it is `de_compact(est; sd, sigdigits, from)`.
+an interval it is `de_compact(est; sd, sigdigits, from)`. A table cell takes
+`estimate_lines`, which keeps the two parts whole in a narrow column.
 """
 function de_compact_estimate(est, lo, hi; sd = nothing, sigdigits = 2, from = 10_000)
-    missingish(est) && return "–"
-    (missingish(lo) || missingish(hi)) && return de_compact(est; sd, sigdigits, from)
-    lo == hi && return de_int(est)
-    a = max(abs(Float64(est)), abs(Float64(lo)), abs(Float64(hi)))
-    e, name, d = _interval_scale(a, lo, hi, sd, sigdigits, from)
-    return _with_unit(_compact_text(est, e, d), name) * " (" *
-           _with_unit(_compact_text(lo, e, d) * "–" * _compact_text(hi, e, d), name) * ")"
+    estimate, interval = _compact_estimate_parts(est, lo, hi, sd, sigdigits, from)
+    return interval === nothing ? estimate : estimate * " " * interval
+end
+
+"""
+    estimate_lines(est, lo, hi; sd = nothing, sigdigits = 2, from = 10_000)
+
+`de_compact_estimate` as a table cell: the estimate, and under it the interval
+in small type ("1,40 Mio." over "(1,37–1,43 Mio.)"), each kept on one line
+in every column width. The cell's text stays `de_compact_estimate`'s, so the
+table's search and ⬇ CSV read it as one line. A number without an interval
+(exact, missing bounds, missing) is that text alone. The layout comes with
+`explorer_assets()`; without it the cell is one line.
+"""
+function estimate_lines(est, lo, hi; sd = nothing, sigdigits = 2, from = 10_000)
+    estimate, interval = _compact_estimate_parts(est, lo, hi, sd, sigdigits, from)
+    interval === nothing && return estimate
+    return h.span(class = "region-explorer-estimate")(h.span(estimate), " ", h.small(interval))
 end
 
 # --- URL helpers (proxy-safe) -----------------------------------------------
@@ -825,7 +850,7 @@ an HTMXObjects `ColumnSummary` (`:sum`, `:mean`, `:ratio`, …) that the browser
 recomputes for every grouping. `help` explains the column in its header (ⓘ).
 
 `sort_keys` gives a cell that combines several quantities (an estimate with its
-interval, `440 Tsd. (410–480 Tsd.)`) several sort orders, picked from a `▾`
+interval, `estimate_lines`: `440 Tsd.` over `(410–480 Tsd.)`) several sort orders, picked from a `▾`
 menu in the header: `name => row -> value` pairs, at least two, the first the
 column's default, or HTMXObjects' `interval_sort_keys(est, lo, hi; texts)` for
 the estimate, both bounds and the interval's width. The table writes each
@@ -941,7 +966,10 @@ region_body(map, view; nav = (), view_id = "region-explorer-view") = h.div(class
 # Nothing in the zoom target is a scroll anchor: a map's script in a swapped-in
 # body lays the page out while the new body still sits above the old one, and
 # the browser would scroll down by the new body's height to keep an old row in
-# place.
+# place. An `estimate_lines` cell puts its interval under the estimate by CSS,
+# not a `<br>`, so the table's search and CSV read the cell as one line; neither
+# part breaks inside (a narrow column broke "2,27 Mio. (2,18–2,37 Mio.)" over
+# five lines).
 const _LAYOUT_CSS = """
 p:is(.region-explorer-modes,.region-explorer-switch){display:flex;flex-wrap:wrap;align-items:center;gap:.3rem;margin-bottom:.5rem}
 p:is(.region-explorer-modes,.region-explorer-switch)>small{margin-right:.2rem}
@@ -965,6 +993,8 @@ a[data-region-zoom][aria-current]{font-weight:600}
 .region-explorer[data-region-layout="ansicht"] .region-explorer-map,
 .region-explorer[data-region-layout="ansicht"] .region-explorer-divider{display:none}
 .region-explorer[data-region-layout="ansicht"] .region-explorer-grid{grid-template-columns:minmax(0,1fr)}
+.region-explorer-estimate>*{white-space:nowrap}
+.region-explorer-estimate>small{display:block}
 """
 
 # Divider drag (pointer and ←/→), the three layout modes, the remembered split
