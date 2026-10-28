@@ -78,14 +78,34 @@ end
     @test de_compact(1_682_946; sd = 30_000) == "1,68 Mio."
     @test de_compact(9_000; sd = 11_000) == "10 Tsd."
     @test de_compact(76_200; sd = missing) == "76 Tsd."
-    # intervals: the unit once, both bounds rounded at the same place
-    @test de_compact_interval(60_100, 103_000) == "60–103 Tsd."
+    # intervals: the unit once, both bounds rounded at the same place, without an
+    # sd at the decade of the sd a 95 % interval of that width has
+    @test de_compact_interval(60_100, 103_000) == "60–100 Tsd."
     @test de_compact_interval(20_100, 36_700) == "20–37 Tsd."
-    @test de_compact_interval(900_000, 1_200_000) == "0,9–1,2 Mio."
-    @test de_compact_interval(9_000, 12_000) == "9–12 Tsd."
+    @test de_compact_interval(900_000, 1_200_000) == "0,90–1,20 Mio."
+    @test de_compact_interval(9_000, 12_000) == "9,0–12,0 Tsd."
     @test de_compact_interval(850, 1_200) == "850–1.200"
     @test de_compact_interval(60_100, 103_000; sd = 11_000) == "60–100 Tsd."
     @test de_compact_interval(missing, 5) == "–"
+    # a narrow interval keeps its width (snag writing-an-estim-a1af4244: was "1,4–1,4 Mio.")
+    @test de_compact_interval(1_366_534, 1_428_887) == "1,37–1,43 Mio."
+    @test de_compact_interval(1_366_534, 1_428_887; sd = 15_900) == "1,37–1,43 Mio."
+    @test de_compact_interval(10_100, 10_400) == "10,10–10,40 Tsd."
+    # two different bounds never read the same, even with an sd wider than the interval
+    @test de_compact_interval(1_390_000, 1_410_000; sd = 100_000) == "1,39–1,41 Mio."
+    @test de_compact_interval(10_100.2, 10_100.7) == "10,100–10,101 Tsd."   # never finer than whole units
+    # zero width: an exact value, once and in full
+    @test de_compact_interval(1_397_680, 1_397_680) == "1.397.680"
+    # an estimate with its interval: one unit, one rounding place
+    @test de_compact_estimate(1_397_680, 1_366_534, 1_428_887) == "1,40 Mio. (1,37–1,43 Mio.)"
+    @test de_compact_estimate(1_397_680, 1_366_534, 1_428_887; sd = 15_900) == "1,40 Mio. (1,37–1,43 Mio.)"
+    @test de_compact_estimate(990_000, 950_000, 1_030_000) == "0,99 Mio. (0,95–1,03 Mio.)"
+    @test de_compact_estimate(76_200, 60_100, 103_000) == "80 Tsd. (60–100 Tsd.)"
+    @test de_compact_estimate(22_300, 13_000, 34_000) == "22 Tsd. (13–34 Tsd.)"
+    @test de_compact_estimate(490, 420, 610) == "490 (420–610)"
+    @test de_compact_estimate(1_397_680, 1_397_680, 1_397_680) == "1.397.680"
+    @test de_compact_estimate(76_200, missing, 103_000) == "76 Tsd."
+    @test de_compact_estimate(missing, 60_100, 103_000) == "–"
 end
 
 @testset "URL helpers" begin
@@ -494,7 +514,7 @@ end
     rows = [(id = "Z1", land = "Berlin", name = "Mitte", mean = 440_000.0, q025 = 410_000.0, q975 = 480_000.0),
             (id = "Z2", land = "Berlin", name = "Pankow", mean = 76_200.0, q025 = 60_000.0, q975 = 103_000.0),
             (id = "Z3", land = "Hamburg", name = "Altona", mean = missing, q025 = missing, q975 = missing)]
-    estimate(r) = missingish(r.mean) ? "–" : string(de_compact(r.mean), " (", de_compact_interval(r.q025, r.q975), ")")
+    estimate(r) = de_compact_estimate(r.mean, r.q025, r.q975)
     columns = [Column("Gebiet"; cell = r -> r.name),
                Column("Beschäftigte"; cell = estimate, help = "Schätzwert mit 95-%-Intervall",
                       sort_keys = interval_sort_keys(r -> r.mean, r -> r.q025, r -> r.q975; texts = DE),
@@ -511,7 +531,7 @@ end
         @test occursin(sort_attr(h.td(; interval_sort_values(440_000.0, 410_000.0, 480_000.0)...)), t)
         @test occursin(sort_attr(h.td(; interval_sort_values(76_200.0, 60_000.0, 103_000.0)...)), t)
         @test occursin(sort_attr(h.td(; interval_sort_values(missing, missing, missing)...)), t)
-        @test occursin("440 Tsd. (410–480 Tsd.)", t) && occursin("76 Tsd. (60–103 Tsd.)", t)
+        @test occursin("440 Tsd. (410–480 Tsd.)", t) && occursin("80 Tsd. (60–100 Tsd.)", t)
     end
     # The reader's key comes back through default_sort.
     t = html(explorer_table(rows; columns, key = r -> r.id, id = "t-sortkey-default", detail_url = r -> "/z/" * r.id,
