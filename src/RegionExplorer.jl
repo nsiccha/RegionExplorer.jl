@@ -478,6 +478,10 @@ end
 # browser when `geo` is an address).
 _keyed_shapes(c, proj) = AoV.data(c.rows) * AoV.mapping(_data_key(c.key)) * AoV.geoshape(c.geo; key = c.key, projection = proj)
 
+# The neighbours' grey: translucent, so it reads as background on the light and
+# the dark page alike (on white it is #d9d9d9).
+const _CONTEXT_GREY = "rgba(128,128,128,0.3)"
+
 _context_layer(c, proj; color, stroke, strokeWidth, clip) =
     _keyed_shapes(c, proj) * AoV.visual(; color, stroke, strokeWidth, clip...) * AoV.config(encoding = Dict("tooltip" => c.tooltip))
 
@@ -486,7 +490,18 @@ _context_layer(c, proj; color, stroke, strokeWidth, clip) =
 # transparent to keep it interactive), would catch the hover and clicks meant
 # for the regions under it.
 _outlined(shapes, color, width, clip) =
-    shapes * AoV.visual(; fill = nothing, stroke = color, strokeWidth = width, clip...) * AoV.config(encoding = Dict("tooltip" => nothing))
+    shapes * AoV.visual(; fill = nothing, _outline_stroke(color)..., strokeWidth = width, clip...) *
+    AoV.config(encoding = Dict("tooltip" => nothing))
+
+# The outline's stroke: a colour, or `:ink`, the page's text colour in light and
+# dark mode (AoV's `color = :ink`, its `aov-ink` style). Vega-Lite paints a
+# mark's colour on its stroke only when the mark is unfilled, so `:ink` sets
+# `filled = false`; the explicit `fill = nothing` still keeps it from catching
+# clicks (`filled = false` alone would fill it transparent).
+_outline_stroke(color) = (; stroke = color)
+_outline_stroke(color::Symbol) = _outline_stroke(Val(color))
+_outline_stroke(::Val{:ink}) = (; filled = false, color = :ink)
+_outline_stroke(::Val{c}) where {c} = (; stroke = string(c))
 _outline_layer(o::NamedTuple, proj; color, width, clip) = _outlined(_keyed_shapes(o, proj), color, width, clip)
 function _outline_layer(outline, proj; color, width, clip)
     feats = Any[Dict{String,Any}("type" => "Feature", "properties" => Dict{String,Any}("outline" => string(i)),
@@ -602,18 +617,48 @@ function _name_layers(rows, text_col, at, geo, gk, tooltip; clip)
            base * text(; color = "#111111") * tip
 end
 
+# The colour legend of a numeric colour labels its values from 10.000 on as
+# compact German numbers in `de_compact`'s units, Tsd., Mio. or Mrd. ("500 Tsd.",
+# "1,5 Mio."), the unit picked again where rounding reaches the next one, with up
+# to four significant digits so neighbouring ticks stay apart ("102,5 Tsd."
+# between 102 and 103 Tsd. on a narrow scale). Below 10.000, a
+# category, and a tick Vega leaves blank (a log scale labels only some ticks)
+# keep Vega's own label, which GERMAN already writes in German at the precision
+# of the tick step. Vega-Lite reads `labelExpr` on the coloured layer's own
+# legend, not from the config.
+const _COMPACT_LEGEND_LABELS = join((
+    "isNumber(datum.value) && datum.label !== '' && abs(datum.value) >= 9999.5 ? (",
+    "abs(datum.value) >= 999950000 ? format(datum.value / 1e9, ',.4~r') + ' Mrd.' : ",
+    "abs(datum.value) >= 999950 ? format(datum.value / 1e6, ',.4~r') + ' Mio.' : ",
+    "format(datum.value / 1e3, ',.4~r') + ' Tsd.') : datum.label"))
+
+# The column a colour mapping (`:share`, `:share => "Anteil (%)"`, `:share => f => "…"`) reads.
+_color_column(c::Pair) = _color_column(first(c))
+_color_column(c::Symbol) = c
+_color_column(c::AbstractString) = Symbol(c)
+
+# Compact legend labels for a colour column of numbers (not of categories,
+# dates or flags, whose legends keep their own labels).
+function _color_legend(values, color)
+    col = Tables.getcolumn(Tables.columns(values), _color_column(color))
+    all(v -> missingish(v) || (v isa Real && !(v isa Bool)), col) || return Dict{String,Any}()
+    return Dict{String,Any}("color" => Dict("legend" => Dict("labelExpr" => _COMPACT_LEGEND_LABELS)))
+end
+
 """
     choropleth(values, geo; key=:AGS, color, tooltip=[], height=440,
                color_scale=(; colormap=:blues), geoshape_kw=(;), stroke="white",
                strokeWidth=0.75, marks=nothing,
-               context=nothing, context_color="#d9d9d9",
+               context=nothing, context_color="rgba(128,128,128,0.3)",
                outline=nothing, outline_color="#c0392b", outline_width=2.5,
                frame=:auto, frame_margin=0.12, labels=nothing, label_at=nothing)
 
 Regions of `geo` (a GeoJSON FeatureCollection, or its address, which the
 browser loads once) coloured by a column of `values`, joined on `key`. `color` is an AoV mapping pair such as
 `:share => "Anteil (%)"`; `tooltip` lists Vega-Lite tooltip entries. The legend
-sits below the map. Clickable (`POINTER`) with German numbers (`GERMAN`). To
+sits below the map; a numeric colour's legend writes its values from 10.000 on
+as compact German numbers ("500 Tsd.", "1,5 Mio."), and labels that would touch
+are dropped. Clickable (`POINTER`) with German numbers (`GERMAN`). To
 zoom, pass `geo_subset(geo, keys)` and the matching rows. `marks` adds layers
 on the map, e.g. points at longitude/latitude (`mapping(:lon, :lat) * visual(Scatter)`);
 a layer may carry its own `config(...)`, such as its own tooltip.
@@ -621,12 +666,15 @@ a layer may carry its own `config(...)`, such as its own tooltip.
 A region among its neighbours:
 
 - `context = (rows, geo)` (or `(; rows, geo, key = key, tooltip = [])`) draws
-  the neighbouring regions in grey (`context_color`) below the coloured ones;
-  a click on one gives its row.
+  the neighbouring regions in grey (`context_color`, translucent so it reads as
+  background on the light and the dark page) below the coloured ones; a click
+  on one gives its row.
 - `outline` (GeoJSON, e.g. `geo_subset(level_geo, Set([k]))`, or like
   `context` `(rows, geo)` / `(; rows, geo, key = key)`, the rows naming the
   outlined regions) draws the selected region's border on top, unfilled, so
   it never catches the hover and clicks of the regions under it.
+  `outline_color` is a colour, or `:ink`: the page's text colour in light and
+  dark mode.
 - `frame` is what the map is fitted to, with `frame_margin` around it
   (`frame_box`): `:auto` frames on the outline (or the coloured regions)
   when `context` is drawn, and fits everything otherwise; `nothing` always
@@ -650,7 +698,7 @@ the spec. What needs coordinates on the server then comes from the app:
 function choropleth(values, geo; key = :AGS, color, tooltip = Any[], height = 440,
                     color_scale = (; colormap = :blues), geoshape_kw = (;),
                     stroke = "white", strokeWidth = 0.75, marks = nothing,
-                    context = nothing, context_color = "#d9d9d9",
+                    context = nothing, context_color = _CONTEXT_GREY,
                     outline = nothing, outline_color = "#c0392b", outline_width = 2.5,
                     frame = :auto, frame_margin = 0.12, labels = nothing, label_at = nothing)
     ctx = _context(context, key)
@@ -660,14 +708,18 @@ function choropleth(values, geo; key = :AGS, color, tooltip = Any[], height = 44
     target === nothing || (proj = _with_fit(proj, frame_box(target; margin = frame_margin)))
     clip = target === nothing ? (;) : (; clip = true)
     polygons = AoV.data(values) * AoV.mapping(key; color) * AoV.geoshape(geo; merge(geoshape_kw, (; projection = proj))...) *
-               AoV.visual(; stroke, strokeWidth, clip...) * AoV.config(encoding = Dict("tooltip" => tooltip))
+               AoV.visual(; stroke, strokeWidth, clip...) *
+               AoV.config(encoding = merge(Dict{String,Any}("tooltip" => tooltip), _color_legend(values, color)))
     layers = ctx === nothing ? polygons : _context_layer(ctx, proj; color = context_color, stroke, strokeWidth, clip) + polygons
     outline === nothing || (layers = layers + _outline_layer(outline, proj; color = outline_color, width = outline_width, clip))
     labels === nothing || (layers = layers + _label_layers(values, geo, get(geoshape_kw, :key, key), labels, label_at, tooltip; clip))
     marks === nothing || (layers = layers + (isempty(clip) ? marks : marks * AoV.visual(; clip...)))
+    # A colour legend's labels that would touch are dropped (`labelOverlap`),
+    # keeping at least 8 px between the ones shown.
     return layers * AoV.config(height = height, scales = AoV.scales(Color = color_scale),
                                config = Dict("legend" => Dict("orient" => "bottom", "titleLimit" => 0,
-                                                              "gradientLength" => 260))) * POINTER * GERMAN
+                                                              "gradientLength" => 260, "labelOverlap" => "greedy",
+                                                              "labelSeparation" => 8))) * POINTER * GERMAN
 end
 
 """
