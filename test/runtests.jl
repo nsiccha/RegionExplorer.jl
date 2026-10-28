@@ -294,6 +294,18 @@ end
     @test [l["mark"]["type"] for l in withmarks[end-1:end]] == ["point", "line"]
     @test withmarks[end-1]["mark"]["color"] == "red"
     @test all(l -> l["mark"]["clip"] === true, withmarks)
+    # Marks may carry their own config (a per-layer tooltip): each is still clipped and keeps its tooltip.
+    tip(title) = AlgebraOfVega.config(encoding = Dict(:tooltip => [Dict("field" => "name", "title" => title)]))
+    ring_of(k, title, colour) = AlgebraOfVega.data((AGS = [k], name = [k])) * AlgebraOfVega.mapping(:AGS) *
+        AlgebraOfVega.geoshape(level; projection = (; type = "mercator", fit = frame_box(region))) *
+        AlgebraOfVega.visual(; fill = nothing, stroke = colour, strokeWidth = 2.2) * tip(title)
+    tipped = ring_of("R", "Gebiet", "#8e44ad") + ring_of("N", "Nachbar", "#2c3e50") +
+             AlgebraOfVega.data((lon = [13.2], lat = [52.2], name = ["P"])) * AlgebraOfVega.mapping(:lon, :lat) *
+             AlgebraOfVega.visual(AlgebraOfVega.Makie.Scatter) * tip("Messstelle")
+    tipped_layers = lowered(choropleth(vals, units; color, context = (neighbours, level), outline = region, marks = tipped))["layer"]
+    @test all(l -> l["mark"]["clip"] === true, tipped_layers)
+    @test [l["encoding"]["tooltip"][1]["title"] for l in tipped_layers[end-2:end]] == ["Gebiet", "Nachbar", "Messstelle"]
+    @test [l["mark"]["stroke"] for l in tipped_layers[end-2:end-1]] == ["#8e44ad", "#2c3e50"]
 
     # Without neighbours an outline marks the region on the full map: nothing is fitted or clipped.
     full = lowered(choropleth(vals, units; color, outline = geo_subset(units, Set(["a"])), marks))
