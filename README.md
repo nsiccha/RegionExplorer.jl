@@ -166,19 +166,21 @@ or without one of the sd a 95 % interval of that width has, `(hi - lo) / 3.92`:
 "60–100 Tsd.", "1,37–1,43 Mio.". Two different bounds never read the same, and
 an interval of zero width is an exact value, written once in full ("1.397.680").
 `de_compact_estimate(est, lo, hi)` writes an estimate with its interval, all
-three in one unit and at that place: "1,40 Mio. (1,37–1,43 Mio.)". A table cell
-keeps the exact value as its sort key (`numcell(de_compact(x), x)`).
+three in one unit and at that place: "1,40 Mio. (1,37–1,43 Mio.)".
+`estimate_lines(est, lo, hi)` is the same as a table cell: the estimate, and
+under it the interval in small type, neither broken in a narrow column. A table
+cell keeps the exact value as its sort key (`numcell(de_compact(x), x)`).
 
 ### An estimate column sorts by each part
 
 A `Column` whose cell shows an estimate with its interval
-("440 Tsd. (410–480 Tsd.)") sorts by the estimate, either bound or the
+("440 Tsd." over "(410–480 Tsd.)") sorts by the estimate, either bound or the
 interval's width, picked from a `▾` menu in its header. `sort_keys` names the
 orders; HTMXObjects' `interval_sort_keys` gives the usual five:
 
 ```julia
 DE = table_texts(:de)
-Column("Beschäftigte"; cell = r -> de_compact_estimate(r.q50, r.q025, r.q975),
+Column("Beschäftigte"; cell = r -> estimate_lines(r.q50, r.q025, r.q975),
        help = "Median mit 95-%-Intervall",
        sort_keys = interval_sort_keys(r -> r.q50, r -> r.q025, r -> r.q975; texts = DE))
 ```
