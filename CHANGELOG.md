@@ -11,6 +11,23 @@ floor, for example `[compat] RegionExplorer = "0.1.1"`, so an environment that
 pins an older RegionExplorer commit is refused when it resolves instead of
 failing at run time.
 
+## 0.1.9
+
+For model fields and clear administrative context on a region map (needs
+AlgebraOfVega 0.2.9, now the `[compat]` floor):
+
+- `choropleth(...; stroke = :fill)` strokes each region in its own colour, on
+  the fill's scale. Adjacent cells then show no light hairlines, which on a fine
+  grid washed out the colours. `context` has no stroke beside it.
+- `choropleth(...; color = nothing)` colours no region: they are the map's
+  neutral, clickable background in `context_color`, for a map whose data are its
+  `marks`. Before, this was a bare `MethodError`, and an empty value table was
+  the only way.
+- `labels = (; rows, text, at, moved = Dict(key => (lon, lat)))`, and
+  `label_moved` with `labels = :name`, place a few names and leave the others at
+  their centroids, so Brandenburg can move off Berlin without a table of every
+  position.
+
 ## 0.1.8
 
 - `explorer_page` is HTMXObjects' `pico_page` with RegionExplorer's head and
