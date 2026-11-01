@@ -695,6 +695,49 @@ end
 _label_layers(values, geo, key, l, label_at, label_moved, tooltip; clip) = throw(ArgumentError(
     "choropleth: `labels` is a column of `values` (`:name`) or `(; rows, text, at, key, tooltip, moved)`; got $(repr(l))"))
 
+const _LABEL_FONT_SIZE = 11
+const _LABEL_LINE_HEIGHT = 13   # Vega's line height: the font size plus 2
+const _LABEL_PADDING = 2.5      # the 1.5 px halo and 1 px of air
+const _LABEL_ABOVE = _LABEL_LINE_HEIGHT / 2 + _LABEL_PADDING   # how far every name reaches above its point
+
+# A letter's width in em, in bold sans-serif. A Vega-Lite spec cannot measure
+# text, so this table stands in, set for the wide faces: of the 503 name lines
+# of Germany's counties and states it is never short in the Arial class or Noto
+# Sans (about 20 % wide) and short by at most 2 % in DejaVu Sans, which the
+# padding covers.
+_letter_em(c) = c in "iljI.,'’:;!|" ? 0.36 : c in "frt()-/ " ? 0.50 : c in "mwMW" ? 1.08 : isuppercase(c) ? 0.80 : 0.70
+
+# How far a name reaches from its point on the map, in pixels, halo included: to
+# either side, and downwards. Vega centres a name's first line on the point and
+# sets the further lines below it, so only the way down grows with the lines.
+function _label_extent(text)
+    lines = split(text, '\n')
+    width = maximum(l -> sum(_letter_em, l; init = 0.0), lines) * _LABEL_FONT_SIZE
+    return (width / 2 + _LABEL_PADDING, (length(lines) - 1) * _LABEL_LINE_HEIGHT + _LABEL_ABOVE)
+end
+
+# On a framed map, what clips a name is its edge, and how far the map reaches
+# beyond the frame depends on its width: known in the browser only, and changing
+# with the divider. So the browser decides, from each name's extent. A name that
+# would be cut moves inward just far enough to be whole; one wholly beyond the
+# edge, or wider than the map, takes font size 0, which neither draws nor catches
+# the mouse. `moved` positions are treated like any other point.
+const _LABEL_POINT = "scale('projection', [datum.label_lon, datum.label_lat])"
+const _LABEL_SHOWN = string(
+    "abs($_LABEL_POINT[0] - width / 2) < width / 2 + datum.label_hw - $_LABEL_PADDING && ",
+    "$_LABEL_POINT[1] + datum.label_below > $_LABEL_PADDING && ",
+    "$_LABEL_POINT[1] - $_LABEL_ABOVE < height - $_LABEL_PADDING && ",
+    "2 * datum.label_hw <= width && $_LABEL_ABOVE + datum.label_below <= height")
+_label_fit(::@NamedTuple{}) = (; fontsize = _LABEL_FONT_SIZE)
+_label_fit(::NamedTuple) = (; fontSize = Dict("expr" => "$_LABEL_SHOWN ? $_LABEL_FONT_SIZE : 0"),
+    dx = Dict("expr" => "clamp($_LABEL_POINT[0], datum.label_hw, width - datum.label_hw) - $_LABEL_POINT[0]"),
+    dy = Dict("expr" => "clamp($_LABEL_POINT[1], $_LABEL_ABOVE, height - datum.label_below) - $_LABEL_POINT[1]"))
+_label_extents(texts, ::@NamedTuple{}) = (;)
+function _label_extents(texts, ::NamedTuple)
+    extents = _label_extent.(texts)
+    return (; label_hw = first.(extents), label_below = last.(extents))
+end
+
 # Region names in dark type over a white halo (the same text stroked white
 # beneath), legible on every fill; a double name breaks at its hyphen. Each
 # label carries its region's row, so hovering or clicking it acts as on the region.
@@ -705,11 +748,12 @@ function _name_layers(rows, text_col, at, geo, gk, tooltip, moved; clip)
     end
     lon, lat = _moved_positions(_label_positions(cols, at, geo, gk)..., cols, gk, moved)
     keep = [i for i in eachindex(lon) if isfinite(lon[i]) && isfinite(lat[i]) && !missingish(cols[text_col][i])]
+    texts = [replace(string(t), "-" => "-\n") for t in cols[text_col][keep]]
     rows = merge(map(c -> c[keep], cols),
-                 (; label_lon = lon[keep], label_lat = lat[keep],
-                    label_text = [replace(string(t), "-" => "-\n") for t in cols[text_col][keep]]))
-    text(; kw...) = AoV.visual(AoV.Makie.Text; fontsize = 11, font = :bold, align = (:center, :center),
-                               lineBreak = "\n", clip..., kw...)
+                 (; label_lon = lon[keep], label_lat = lat[keep], label_text = texts),
+                 _label_extents(texts, clip))
+    text(; kw...) = AoV.visual(AoV.Makie.Text; font = :bold, align = (:center, :center),
+                               lineBreak = "\n", _label_fit(clip)..., clip..., kw...)
     base = AoV.data(rows) * AoV.mapping(:label_lon, :label_lat; text = :label_text)
     tip = AoV.config(encoding = Dict("tooltip" => tooltip))
     return base * text(; color = "#ffffff", stroke = "#ffffff", strokeWidth = 3, strokeOpacity = 0.85) * tip +
@@ -802,7 +846,9 @@ A region among its neighbours:
   Two names that collide: `moved = Dict(region_key => (lon, lat))` in that
   table's keywords, or `label_moved` with `labels = :name`, places those names
   there and leaves the others at their centroids; a key the rows do not hold is
-  ignored, so one table serves every level.
+  ignored, so one table serves every level. On a framed map a name that would
+  be cut at the map's edge moves inward just far enough to be whole, at every
+  width; one wholly beyond the edge is not drawn.
 
 Geometry by address (`geo`, `context`'s and `outline`'s `geo`) keeps every
 page and fragment free of it; only rows, the frame box and name points enter

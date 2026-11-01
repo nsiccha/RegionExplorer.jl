@@ -11,6 +11,17 @@ floor, for example `[compat] RegionExplorer = "0.1.1"`, so an environment that
 pins an older RegionExplorer commit is refused when it resolves instead of
 failing at run time.
 
+## 0.1.11
+
+- On a framed `choropleth`, a name that would be cut at the map's edge moves
+  inward just far enough to be whole, at every map width, so also as the divider
+  moves. A name wholly beyond the edge is not drawn. Hover and click on a moved
+  name act on its region as before. Before, names were clipped at the edge, and
+  `moved` was the only way around it. Maps without a frame are unchanged. There
+  is no new keyword. A name's width is estimated, so a name can move a few pixels
+  further than needed. Moved names are not checked against each other or against
+  borders; `moved` still separates two names.
+
 ## 0.1.10
 
 - `region_body`'s divider is a complete window splitter for assistive

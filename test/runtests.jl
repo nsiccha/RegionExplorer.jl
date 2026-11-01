@@ -331,6 +331,31 @@ end
     lab = Dict(r["AGS"] => r for r in ls[5]["data"]["values"])
     @test lab["a"]["label_text"] == "Nord-\nOst" && lab["a"]["key"] == "k-a"
     @test lab["a"]["label_lon"] ≈ 13.25 && lab["a"]["label_lat"] ≈ 52.25
+    # On a framed map the browser fits each name to the map's edge, on the halo and the type alike:
+    # moved inward until whole, or font size 0, which neither draws nor catches the mouse.
+    for m in mk[4:5]
+        @test occursin("scale('projection', [datum.label_lon, datum.label_lat])", m["fontSize"]["expr"])
+        @test occursin("width", m["fontSize"]["expr"]) && occursin("height", m["fontSize"]["expr"])
+        @test endswith(m["fontSize"]["expr"], "? 11 : 0")
+        @test startswith(m["dx"]["expr"], "clamp(") && occursin("datum.label_hw", m["dx"]["expr"])
+        @test startswith(m["dy"]["expr"], "clamp(") && occursin("height - datum.label_below", m["dy"]["expr"])
+    end
+    # A name's extent, halo included: a wider name is wider, and each further line reaches
+    # further down, since Vega centres the first line on the point and sets the others below it.
+    extent = RegionExplorer._label_extent
+    @test extent("Kiel")[1] < extent("Nordfriesland")[1] && extent("Kiel")[2] == extent("Nordfriesland")[2] == 9.0
+    @test extent("Nord-\nOst")[2] == 22.0 && extent("Nord-\nOst")[1] == extent("Nord-")[1]
+    @test extent("Rhein-\nSieg-\nKreis")[2] == 35.0
+    @test extent("Ä")[1] == extent("A")[1] > extent("a")[1] > extent("i")[1]
+    @test lab["a"]["label_hw"] == extent("Nord-\nOst")[1] && lab["a"]["label_below"] == 22.0
+    # Names at a moved point are fitted the same way, from that point.
+    fitted = lowered(choropleth(vals, units; color, context = (neighbours, level), outline = region, labels = :name,
+                                label_moved = Dict("a" => (13.1, 52.1))))["layer"]
+    @test fitted[5]["data"]["values"][1]["label_lon"] == 13.1 && haskey(fitted[5]["mark"], "dx")
+    # A map without a frame does not clip its names, so they stay where they are.
+    plain = lowered(choropleth(vals, units; color, labels = :name))["layer"]
+    @test plain[end]["mark"]["fontSize"] == 11 && !haskey(plain[end]["mark"], "dx") && !haskey(plain[end]["mark"], "clip")
+    @test !haskey(plain[end]["data"]["values"][1], "label_hw")
     # A map with no coloured regions (decision 0h703pw): neutral, each region keeping its row and tooltip,
     # no colour channel and no legend of its own. Its marks take `color_scale`.
     states = (AGS = ["R", "N"], name = ["Rot", "Nord"])
