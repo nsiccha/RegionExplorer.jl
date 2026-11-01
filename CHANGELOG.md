@@ -11,6 +11,19 @@ floor, for example `[compat] RegionExplorer = "0.1.1"`, so an environment that
 pins an older RegionExplorer commit is refused when it resolves instead of
 failing at run time.
 
+## 0.1.10
+
+- `region_body`'s divider is a complete window splitter for assistive
+  technology. Its value is the map's share of the width (`aria-valuenow`, 42 at
+  the start, between `aria-valuemin` 20 and `aria-valuemax` 80, read out by
+  `aria-valuetext` as `Karte 42 %`), kept current as it moves and across a zoom.
+  Before, the focusable `separator` had no value, which axe-core reports as a
+  critical `aria-required-attr` violation.
+- Home and End move the focused divider to the map's smallest and largest share.
+- ←/→ move from the split shown. On a `region_body` without its
+  `explorer_layout` they started from the split remembered for the browser, so
+  the first press could jump.
+
 ## 0.1.9
 
 For model fields and clear administrative context on a region map (needs

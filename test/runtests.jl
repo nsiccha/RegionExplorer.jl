@@ -573,6 +573,14 @@ end
     page = html(explorer_layout(body; id = "r"))
     @test occursin("id=\"r\"", page) && occursin("id=\"v\"", page)
     @test occursin("Nur Karte", page) && occursin("Nur Ansicht", page) && occursin("role=\"separator\"", page)
+    # A focusable separator is a widget: WAI-ARIA requires its value, here the
+    # map's share of the width, which the grid's style starts from too
+    # (snag focusable-explor-83e53f70, axe-core's aria-required-attr).
+    divider = match(r"<div [^>]*role=\"separator\"[^>]*>", page).match
+    @test occursin("tabindex=\"0\"", divider) && occursin("aria-valuenow=\"42\"", divider)
+    @test occursin("aria-valuemin=\"20\"", divider) && occursin("aria-valuemax=\"80\"", divider)
+    @test occursin("aria-valuetext=\"Karte 42 %\"", divider)
+    @test occursin("var(--region-split,42%)", html(h.div(explorer_assets()...)))
     # The modes are toggle buttons drawn as switch pills: the shown mode is aria-pressed.
     @test count("aria-pressed=\"true\"", page) == 1 && count("aria-pressed=\"false\"", page) == 2
     @test !occursin("outline", page)
