@@ -1118,23 +1118,32 @@ function explorer_layout(body; id, label = "Anzeige:", url = nothing, url_params
         h.div(; id, class = "region-explorer-body", level...)(body))
 end
 
+# The map's share of the grid's width, in percent: where it starts and how far
+# the divider moves it. The markup carries them, so the grid's style and the
+# script read one source.
+const _SPLIT_START, _SPLIT_MIN, _SPLIT_MAX = 42, 20, 80
+
 """
     region_body(map, view; nav=(), view_id="region-explorer-view")
 
 One region's content: `nav` (breadcrumb, zoom links) above the map on the left
 and `view` (usually an HTMXObjects `tabset`) on the right, with a divider you
-drag sideways (or move with ←/→). `view_id` is the target for swapping the
-view alone (a Kita picked on the map), leaving the map as it is. Outside
-`explorer_layout` (a zoom route opened as a page) it keeps the same layout at
-the default split, so the map, which stays in view while the page scrolls,
-never covers the view.
+drag sideways, or focus and move with ←/→ (Home and End: the map's smallest and
+largest share). It is a window splitter to assistive technology: its value is
+the map's share of the width, kept current as it moves and across a zoom.
+`view_id` is the target for swapping the view alone (a Kita picked on the map),
+leaving the map as it is. Outside `explorer_layout` (a zoom route opened as a
+page) it keeps the same layout at the default split, so the map, which stays in
+view while the page scrolls, never covers the view.
 """
 region_body(map, view; nav = (), view_id = "region-explorer-view") = h.div(class = "region-explorer-region")(
     nav...,
     h.div(class = "region-explorer-grid")(
         h.div(class = "region-explorer-map")(map),
         h.div(class = "region-explorer-divider", role = "separator", aria_orientation = "vertical",
-              aria_label = "Breite von Karte und Ansicht", tabindex = "0"),
+              aria_label = "Breite von Karte und Ansicht", tabindex = "0",
+              aria_valuenow = string(_SPLIT_START), aria_valuemin = string(_SPLIT_MIN),
+              aria_valuemax = string(_SPLIT_MAX), aria_valuetext = "Karte $(_SPLIT_START) %"),
         h.div(id = view_id, class = "region-explorer-view")(view)))
 
 # The layout modes and `switch_pills` share one pill look. The shown view is
@@ -1161,7 +1170,7 @@ p.region-explorer-modes>button[aria-pressed="true"],p.region-explorer-switch>spa
 details.region-explorer-zoom summary{font-size:.9rem}
 a[data-region-zoom][aria-current]{font-weight:600}
 .region-explorer-body{overflow-anchor:none}
-.region-explorer-grid{display:grid;grid-template-columns:minmax(220px,var(--region-split,42%)) .6rem minmax(0,1fr);gap:.75rem;align-items:start}
+.region-explorer-grid{display:grid;grid-template-columns:minmax(220px,var(--region-split,$(_SPLIT_START)%)) .6rem minmax(0,1fr);gap:.75rem;align-items:start}
 .region-explorer-map{position:sticky;top:1rem;min-width:0}
 .region-explorer-view{min-width:0}
 .region-explorer-divider{align-self:stretch;cursor:col-resize;border-radius:.3rem;background:var(--pico-muted-border-color);min-height:12rem}
@@ -1179,13 +1188,16 @@ a[data-region-zoom][aria-current]{font-weight:600}
 .region-explorer-kpi>p{font-size:1.4rem;margin:.2rem 0}
 """
 
-# Divider drag (pointer and ←/→), the three layout modes, the remembered split
-# (also on an explorer htmx brings in later: a lazy load, a page Back restores),
-# and the open tab kept across a zoom: once the swapped-in tabset has settled
-# (its links are live), it opens the tab of the same name when it has one (a
-# lazy tab then loads once). Listeners are added once per document. A
+# Divider drag (pointer and ←/→, Home, End), the three layout modes, the
+# remembered split (also on an explorer htmx brings in later: a lazy load, a page
+# Back restores), and the open tab kept across a zoom: once the swapped-in tabset
+# has settled (its links are live), it opens the tab of the same name when it has
+# one (a lazy tab then loads once). Listeners are added once per document. A
 # `region_body` without its `explorer_layout` (a zoom route opened as a page)
-# keeps a dragged split on its own grid.
+# keeps a dragged split on its own grid. A divider's ARIA value follows the split
+# its explorer shows: a zoom swaps in a new divider, rendered at the start value,
+# under a root that keeps its split, and a key moves from what is shown, which on
+# a grid without its root is not the split remembered for the browser.
 const _LAYOUT_JS = """
 (function(){
   if(window.regionExplorerLayout) return;
@@ -1194,9 +1206,22 @@ const _LAYOUT_JS = """
   function load(){ try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch(e){ return {}; } }
   function save(st){ try { localStorage.setItem(KEY, JSON.stringify(st)); } catch(e){} }
   function refit(){ window.dispatchEvent(new Event('resize')); }
+  function holder(dv){ return dv.closest('.region-explorer') || dv.closest('.region-explorer-grid'); }
+  function shownSplit(dv){
+    var pct = parseFloat(holder(dv).style.getPropertyValue('--region-split'));
+    return isNaN(pct) ? Number(dv.getAttribute('aria-valuenow')) : pct;
+  }
+  function showSplits(el){
+    el.querySelectorAll('.region-explorer-divider').forEach(function(dv){
+      var pct = String(Math.round(shownSplit(dv)));
+      dv.setAttribute('aria-valuenow', pct);
+      dv.setAttribute('aria-valuetext', dv.getAttribute('aria-valuetext').replace(/[0-9]+/, pct));
+    });
+  }
   function apply(root){
     var st = load();
     if(st.split) root.style.setProperty('--region-split', st.split + '%');
+    showSplits(root);
     setMode(root, st.mode || 'beides', false);
   }
   function setMode(root, mode, persist){
@@ -1206,9 +1231,11 @@ const _LAYOUT_JS = """
     });
     if(persist){ var st = load(); st.mode = mode; save(st); refit(); }
   }
-  function setSplit(root, pct){
-    pct = Math.max(20, Math.min(80, pct));
+  function setSplit(dv, pct){
+    pct = Math.max(Number(dv.getAttribute('aria-valuemin')), Math.min(Number(dv.getAttribute('aria-valuemax')), pct));
+    var root = holder(dv);
     root.style.setProperty('--region-split', pct + '%');
+    showSplits(root);
     var st = load(); st.split = Math.round(pct); save(st);
   }
   function init(){ document.querySelectorAll('.region-explorer').forEach(apply); }
@@ -1218,6 +1245,7 @@ const _LAYOUT_JS = """
     var el = e.detail.elt; if(!el.querySelectorAll) return;
     if(el.matches('.region-explorer')) apply(el);
     el.querySelectorAll('.region-explorer').forEach(apply);
+    showSplits(el);
   });
   document.addEventListener('click', function(e){
     var b = e.target.closest && e.target.closest('[data-region-mode]'); if(!b) return;
@@ -1225,19 +1253,22 @@ const _LAYOUT_JS = """
   });
   document.addEventListener('pointerdown', function(e){
     var dv = e.target.closest && e.target.closest('.region-explorer-divider'); if(!dv) return;
-    var grid = dv.closest('.region-explorer-grid'), root = dv.closest('.region-explorer') || grid;
+    var grid = dv.closest('.region-explorer-grid');
     e.preventDefault(); dv.classList.add('dragging');
-    function move(ev){ var r = grid.getBoundingClientRect(); setSplit(root, 100 * (ev.clientX - r.left) / r.width); }
+    function move(ev){ var r = grid.getBoundingClientRect(); setSplit(dv, 100 * (ev.clientX - r.left) / r.width); }
     function up(){ dv.classList.remove('dragging'); document.removeEventListener('pointermove', move);
                    document.removeEventListener('pointerup', up); refit(); }
     document.addEventListener('pointermove', move); document.addEventListener('pointerup', up);
   });
   document.addEventListener('keydown', function(e){
     var dv = e.target.closest && e.target.closest('.region-explorer-divider'); if(!dv) return;
-    if(e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    if(e.altKey || e.ctrlKey || e.metaKey) return;
+    var to = e.key === 'ArrowLeft' ? shownSplit(dv) - 5 : e.key === 'ArrowRight' ? shownSplit(dv) + 5 :
+             e.key === 'Home' ? Number(dv.getAttribute('aria-valuemin')) :
+             e.key === 'End' ? Number(dv.getAttribute('aria-valuemax')) : null;
+    if(to === null) return;
     e.preventDefault();
-    var root = dv.closest('.region-explorer') || dv.closest('.region-explorer-grid'), st = load();
-    setSplit(root, (st.split || 42) + (e.key === 'ArrowLeft' ? -5 : 5)); refit();
+    setSplit(dv, to); refit();
   });
   // A zoom whose answer first shows a progress placeholder (a level computed on
   // demand) keeps the zoom target at the height of the level it replaces until
