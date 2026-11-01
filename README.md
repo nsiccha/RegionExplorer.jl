@@ -105,7 +105,9 @@ nothing` fits everything drawn; any GeoJSON object frames on it. Without
 `context`, an outline marks the region on the full map. `labels` writes a
 column on each region in dark type over a white halo, at the centroid of the
 region's largest polygon (or at `label_at = (:lon, :lat)`), a double name
-broken at its hyphen.
+broken at its hyphen. Where two names collide, `label_moved = Dict(key => (lon,
+lat))` places those and leaves the rest (`moved` with `labels = (; rows, text,
+at)`).
 
 Which neighbours to draw: `frame_neighbours(level_geo, selected)` gives the
 keys of the regions the framed map shows (the frame box, plus what the map's
@@ -117,6 +119,32 @@ border in the page's text colour, so the map reads on light and dark pages. A
 numeric colour legend writes compact German numbers ("500 Tsd.", "1,5 Mio.").
 On a touch screen a tap shows a tooltip and a long press clicks; `TOUCH_HINT`
 says so in German for the caption.
+
+### A field, or stations over neutral regions
+
+A model field on a grid or mesh is a choropleth of its cells. Stroke each cell
+in its own colour, or a canvas leaves light hairlines between them that wash
+out the colours on a fine grid. The states go on top, so selecting one moves
+the frame and never cuts the field:
+
+```julia
+choropleth(cell_rows, "/geo/cells.geojson"; key = :cell, color = :estimate => "Feld (nSv/h)",
+           color_scale = (; colormap = :viridis, colorrange = (20.0, 110.0)),   # fixed per quantity
+           stroke = :fill,
+           frame = geo_subset(states, Set([selected]); key = "SN_L"),
+           outline = (; rows = (; SN_L = [selected]), geo = "/geo/states.geojson", key = :SN_L),
+           outline_color = :ink,
+           labels = (; rows = state_rows, text = :name, at = states, key = :SN_L,
+                     moved = Dict("12" => (13.75, 51.95))))     # Brandenburg off Berlin
+```
+
+A map whose data are its points colours no region. `color = nothing` draws them
+as a neutral, clickable background, in the `context` grey:
+
+```julia
+choropleth(state_rows, states; key = :SN_L, color = nothing, marks = stations,
+           color_scale = (; colormap = :viridis, colorrange = (50.0, 150.0)))
+```
 
 ### Geometry by address
 

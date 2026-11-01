@@ -331,6 +331,67 @@ end
     lab = Dict(r["AGS"] => r for r in ls[5]["data"]["values"])
     @test lab["a"]["label_text"] == "Nord-\nOst" && lab["a"]["key"] == "k-a"
     @test lab["a"]["label_lon"] ≈ 13.25 && lab["a"]["label_lat"] ≈ 52.25
+    # A map with no coloured regions (decision 0h703pw): neutral, each region keeping its row and tooltip,
+    # no colour channel and no legend of its own. Its marks take `color_scale`.
+    states = (AGS = ["R", "N"], name = ["Rot", "Nord"])
+    neutral = lowered(choropleth(states, level; color = nothing, tooltip = Any[Dict("field" => "name")]))
+    nl = haskey(neutral, "layer") ? neutral["layer"][1] : neutral
+    @test nl["mark"]["fill"] == "rgba(128,128,128,0.3)" && !haskey(nl["encoding"], "color") && !haskey(nl["encoding"], "stroke")
+    @test nl["mark"]["stroke"] == "white"
+    @test any(t -> get(t, "field", "") == "name", nl["encoding"]["tooltip"])
+    @test Set(r["name"] for r in nl["data"]["values"]) == Set(["Rot", "Nord"])
+    stations = AlgebraOfVega.data((lon = [13.5], lat = [52.2], v = [70.0])) * AlgebraOfVega.mapping(:lon, :lat; color = :v => "Messwert") *
+               AlgebraOfVega.visual(AlgebraOfVega.Makie.Scatter)
+    dotted = lowered(choropleth(states, level; color = nothing, marks = stations, frame = region, outline = region, outline_color = :ink,
+                                color_scale = (; colormap = :viridis, colorrange = (50.0, 150.0))))["layer"]
+    dots = only(filter(l -> l["mark"]["type"] == "point", dotted))
+    @test dots["encoding"]["color"]["scale"]["scheme"] == "viridis" && dots["encoding"]["color"]["scale"]["domain"] == [50.0, 150.0]
+    @test !haskey(dotted[1]["encoding"], "color") && !haskey(dotted[1]["encoding"], "stroke")
+    @test all(l -> l["mark"]["clip"] === true, dotted)
+    # Adjacent cells stroked in their own colour (decision 0h703pw, AoV snag geoshape-strokec-3ca728d0): the same
+    # scale as the fill and no second legend, or the stroke paints another colour over every border.
+    scale = (; colormap = :viridis, colorrange = (0.0, 3.0))
+    seamless = lowered(choropleth(vals, units; color, stroke = :fill, strokeWidth = 0.7, color_scale = scale,
+                                  context = (neighbours, level), outline = region))["layer"]
+    cellenc = seamless[2]["encoding"]
+    @test cellenc["stroke"]["field"] == cellenc["color"]["field"] == "share"
+    fillscale, strokescale = cellenc["color"]["scale"], cellenc["stroke"]["scale"]
+    @test fillscale["scheme"] == strokescale["scheme"] == "viridis"
+    @test fillscale["clamp"] === strokescale["clamp"] === true
+    @test fillscale["domain"] == [strokescale["domainMin"], strokescale["domainMax"]] == [0.0, 3.0]
+    @test cellenc["stroke"]["legend"] === nothing && haskey(cellenc["color"], "legend")
+    @test !haskey(seamless[2]["mark"], "stroke") && seamless[2]["mark"]["strokeWidth"] == 0.7
+    # A translucent neighbour stroked in its own colour would double at every border.
+    @test seamless[1]["mark"]["fill"] == "rgba(128,128,128,0.3)" && seamless[1]["mark"]["strokeWidth"] == 0
+    @test !haskey(seamless[1]["encoding"], "stroke")
+    @test seamless[3]["mark"]["fill"] === nothing     # the outline still catches no click
+    @test_throws ArgumentError choropleth(states, level; color = nothing, stroke = :fill)
+    # A fixed stroke stays what it was, a theme colour included.
+    plain = lowered(choropleth(vals, units; color))
+    plainl = haskey(plain, "layer") ? plain["layer"][1] : plain
+    @test plainl["mark"]["stroke"] == "white" && !haskey(plainl["encoding"], "stroke")
+    nostroke = lowered(choropleth(vals, units; color, stroke = nothing, strokeWidth = 0))
+    nosl = haskey(nostroke, "layer") ? nostroke["layer"][1] : nostroke
+    @test !haskey(nosl["encoding"], "stroke") && get(nosl["mark"], "stroke", nothing) === nothing
+    ink = lowered(choropleth(vals, units; color, stroke = :ink))
+    inkl = haskey(ink, "layer") ? ink["layer"][1] : ink
+    @test !haskey(inkl["encoding"], "stroke") && inkl["mark"]["style"] == "aov-ink-stroke"
+    # Names moved off a neighbour's (decision 0h703pw): those at the given place, the others at their centroids,
+    # one table for every level, so a key the rows do not hold is ignored.
+    named = lowered(choropleth(vals, units; color, labels = (; rows = states, text = :name, at = level, key = :AGS,
+                                                            moved = Dict("N" => (14.9, 52.4), "Z" => (1.0, 1.0)))))["layer"]
+    placed = Dict(r["AGS"] => r for r in named[end]["data"]["values"])
+    @test placed["N"]["label_lon"] == 14.9 && placed["N"]["label_lat"] == 52.4
+    @test placed["R"]["label_lon"] ≈ 13.5 && placed["R"]["label_lat"] ≈ 52.25
+    @test sort(collect(keys(placed))) == ["N", "R"]
+    onmap = lowered(choropleth(vals, units; color, labels = :name, label_moved = Dict("a" => (13.1, 52.1))))["layer"]
+    placed2 = Dict(r["AGS"] => r for r in onmap[end]["data"]["values"])
+    @test placed2["a"]["label_lon"] == 13.1 && placed2["b"]["label_lon"] ≈ 13.75
+    @test_throws ArgumentError choropleth(vals, units; color, label_moved = Dict("a" => (13.1, 52.1)),
+                                          labels = (; rows = states, text = :name, at = level, key = :AGS))
+    # A table with no key column cannot say which name moves.
+    @test_throws ArgumentError choropleth(vals, units; color, labels = (; rows = (name = ["Rot"], lon = [1.0], lat = [2.0]), text = :name,
+                                                                        at = (:lon, :lat), key = :AGS, moved = Dict("R" => (3.0, 4.0))))
     # The app's marks are clipped at the map's edges too, each keeping its own plot type.
     pts = AlgebraOfVega.data((lon = [13.2, 15.5], lat = [52.2, 52.4])) * AlgebraOfVega.mapping(:lon, :lat)
     marks = pts * AlgebraOfVega.visual(AlgebraOfVega.Makie.Scatter; color = "red") +

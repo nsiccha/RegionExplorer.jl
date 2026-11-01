@@ -542,12 +542,34 @@ end
 # browser when `geo` is an address).
 _keyed_shapes(c, proj) = AoV.data(c.rows) * AoV.mapping(_data_key(c.key)) * AoV.geoshape(c.geo; key = c.key, projection = proj)
 
+# How the regions are painted. `color = nothing` draws them all in the neutral
+# grey; `stroke = :fill` strokes each in its own colour on the fill's scale (AoV's
+# one `Color` scale reaches a mapped stroke), which leaves no hairline between
+# adjacent cells, however fine the grid.
+_stroke_key(stroke) = stroke
+_stroke_key(stroke::Symbol) = Val(stroke)
+_fixed_stroke(stroke) = (; stroke)
+_fixed_stroke(::Val{s}) where {s} = (; stroke = s)
+_fixed_stroke(::Val{:fill}) = (;)
+_region_mapping(key, ::Nothing, stroke) = AoV.mapping(key)
+_region_mapping(key, color, stroke) = AoV.mapping(key; color)
+_region_mapping(key, color, ::Val{:fill}) = AoV.mapping(key; color, strokecolor = color)
+_region_mapping(key, ::Nothing, ::Val{:fill}) = throw(ArgumentError(
+    "choropleth: `stroke = :fill` strokes each region in its mapped colour, and `color = nothing` maps none; pass a stroke colour or `stroke = nothing`"))
+_neutral_fill(::Nothing, grey) = (; color = grey)
+_neutral_fill(color, grey) = (;)
+
 # The neighbours' grey: translucent, so it reads as background on the light and
 # the dark page alike (on white it is #d9d9d9).
 const _CONTEXT_GREY = "rgba(128,128,128,0.3)"
 
 _context_layer(c, proj; color, stroke, strokeWidth, clip) =
-    _keyed_shapes(c, proj) * AoV.visual(; color, stroke, strokeWidth, clip...) * AoV.config(encoding = Dict("tooltip" => c.tooltip))
+    _keyed_shapes(c, proj) * AoV.visual(; color, _context_stroke(_stroke_key(stroke), strokeWidth)..., clip...) * AoV.config(encoding = Dict("tooltip" => c.tooltip))
+
+# A translucent fill stroked in its own colour doubles at every border, so beside
+# a field drawn with `stroke = :fill` the neighbours have no stroke.
+_context_stroke(stroke, strokeWidth) = (; _fixed_stroke(stroke)..., strokeWidth)
+_context_stroke(::Val{:fill}, strokeWidth) = (; stroke = nothing, strokeWidth = 0)
 
 # The outline is drawn unfilled (`fill = nothing`, Vega-Lite `fill: null`). A
 # transparent fill, and even `filled = false` (Vega-Lite then fills it
@@ -648,27 +670,40 @@ _label_positions(cols, at, geo, gk) = throw(ArgumentError("choropleth: `label_at
 _at_columns(at::Tuple) = at
 _at_columns(at) = ()
 
+# Names the app moved off a neighbour's: `moved` maps a region's key to its
+# (lon, lat). One table serves every level, so a key the rows do not hold is no error.
+_moved_positions(lon, lat, cols, gk, ::Nothing) = (lon, lat)
+function _moved_positions(lon, lat, cols, gk, moved)
+    kc = _data_key(gk)
+    haskey(cols, kc) || throw(ArgumentError(
+        "choropleth: moving names needs the key column :$kc in the labelled rows (columns: $(join(keys(cols), ", ")))"))
+    to = Dict(string(k) => (Float64(v[1]), Float64(v[2])) for (k, v) in moved)
+    ps = [get(to, string(k), (x, y)) for (k, x, y) in zip(cols[kc], lon, lat)]
+    return first.(ps), last.(ps)
+end
+
 # Names on the coloured regions (`labels = :name`, a column of `values`), or on
 # other regions from a table of their own (`labels = (; rows, text, at, key, tooltip)`).
-_label_layers(values, geo, key, labels::Symbol, label_at, tooltip; clip) =
-    _name_layers(values, labels, label_at, geo, key, tooltip; clip)
-function _label_layers(values, geo, key, l::NamedTuple, label_at, tooltip; clip)
+_label_layers(values, geo, key, labels::Symbol, label_at, label_moved, tooltip; clip) =
+    _name_layers(values, labels, label_at, geo, key, tooltip, label_moved; clip)
+function _label_layers(values, geo, key, l::NamedTuple, label_at, label_moved, tooltip; clip)
     label_at === nothing || throw(ArgumentError("choropleth: names from a table of their own are placed by its `at`; drop `label_at`"))
-    l = _fields(l, "labels", (:rows, :text, :at), (; key, tooltip = Any[]))
-    return _name_layers(l.rows, l.text, l.at, nothing, l.key, l.tooltip; clip)
+    label_moved === nothing || throw(ArgumentError("choropleth: names from a table of their own are moved by its `moved`; drop `label_moved`"))
+    l = _fields(l, "labels", (:rows, :text, :at), (; key, tooltip = Any[], moved = nothing))
+    return _name_layers(l.rows, l.text, l.at, nothing, l.key, l.tooltip, l.moved; clip)
 end
-_label_layers(values, geo, key, l, label_at, tooltip; clip) = throw(ArgumentError(
-    "choropleth: `labels` is a column of `values` (`:name`) or `(; rows, text, at, key, tooltip)`; got $(repr(l))"))
+_label_layers(values, geo, key, l, label_at, label_moved, tooltip; clip) = throw(ArgumentError(
+    "choropleth: `labels` is a column of `values` (`:name`) or `(; rows, text, at, key, tooltip, moved)`; got $(repr(l))"))
 
 # Region names in dark type over a white halo (the same text stroked white
 # beneath), legible on every fill; a double name breaks at its hyphen. Each
 # label carries its region's row, so hovering or clicking it acts as on the region.
-function _name_layers(rows, text_col, at, geo, gk, tooltip; clip)
+function _name_layers(rows, text_col, at, geo, gk, tooltip, moved; clip)
     cols = Tables.columntable(rows)
     for c in (text_col, _at_columns(at)...)
         haskey(cols, c) || throw(ArgumentError("choropleth: no column :$c in the labelled rows (columns: $(join(keys(cols), ", ")))"))
     end
-    lon, lat = _label_positions(cols, at, geo, gk)
+    lon, lat = _moved_positions(_label_positions(cols, at, geo, gk)..., cols, gk, moved)
     keep = [i for i in eachindex(lon) if isfinite(lon[i]) && isfinite(lat[i]) && !missingish(cols[text_col][i])]
     rows = merge(map(c -> c[keep], cols),
                  (; label_lon = lon[keep], label_lat = lat[keep],
@@ -703,6 +738,7 @@ _color_column(c::AbstractString) = Symbol(c)
 
 # Compact legend labels for a colour column of numbers (not of categories,
 # dates or flags, whose legends keep their own labels).
+_color_legend(values, ::Nothing) = Dict{String,Any}()
 function _color_legend(values, color)
     col = Tables.getcolumn(Tables.columns(values), _color_column(color))
     all(v -> missingish(v) || (v isa Real && !(v isa Bool)), col) || return Dict{String,Any}()
@@ -715,7 +751,8 @@ end
                strokeWidth=0.75, marks=nothing,
                context=nothing, context_color="rgba(128,128,128,0.3)",
                outline=nothing, outline_color="#c0392b", outline_width=2.5,
-               frame=:auto, frame_margin=0.12, labels=nothing, label_at=nothing)
+               frame=:auto, frame_margin=0.12, labels=nothing, label_at=nothing,
+               label_moved=nothing)
 
 Regions of `geo` (a GeoJSON FeatureCollection, or its address, which the
 browser loads once) coloured by a column of `values`, joined on `key`. `color` is an AoV mapping pair such as
@@ -726,6 +763,16 @@ are dropped. Clickable (`POINTER`) with German numbers (`GERMAN`). To
 zoom, pass `geo_subset(geo, keys)` and the matching rows. `marks` adds layers
 on the map, e.g. points at longitude/latitude (`mapping(:lon, :lat) * visual(Scatter)`);
 a layer may carry its own `config(...)`, such as its own tooltip.
+
+`color = nothing` colours no region: they are the map's neutral background, in
+`context_color`, each still carrying its row, tooltip and click, for a map whose
+data are its `marks` (`color_scale` then colours those).
+
+`stroke = :fill` strokes each region in its own colour, on the fill's scale. Use
+it for adjacent cells (a field on a grid or mesh): a canvas leaves a light
+hairline between polygons drawn without a stroke, and on a fine grid those wash
+out the colours. `context` then has no stroke. Otherwise `stroke` is one colour,
+`:ink` or `nothing`.
 
 A region among its neighbours:
 
@@ -752,6 +799,10 @@ A region among its neighbours:
   `label_at` = a GeoJSON. `labels = (; rows, text, at, key = key, tooltip = [])`
   writes the names of other regions (another level) from a table of their
   own, `at` being its `(:lon, :lat)` columns or their regions' GeoJSON.
+  Two names that collide: `moved = Dict(region_key => (lon, lat))` in that
+  table's keywords, or `label_moved` with `labels = :name`, places those names
+  there and leaves the others at their centroids; a key the rows do not hold is
+  ignored, so one table serves every level.
 
 Geometry by address (`geo`, `context`'s and `outline`'s `geo`) keeps every
 page and fragment free of it; only rows, the frame box and name points enter
@@ -764,19 +815,19 @@ function choropleth(values, geo; key = :AGS, color, tooltip = Any[], height = 44
                     stroke = "white", strokeWidth = 0.75, marks = nothing,
                     context = nothing, context_color = _CONTEXT_GREY,
                     outline = nothing, outline_color = "#c0392b", outline_width = 2.5,
-                    frame = :auto, frame_margin = 0.12, labels = nothing, label_at = nothing)
+                    frame = :auto, frame_margin = 0.12, labels = nothing, label_at = nothing, label_moved = nothing)
     ctx = _context(context, key)
     outline = _outline(outline, key)
     target = _frame_target(frame, geo, ctx, outline)
     proj = get(geoshape_kw, :projection, :mercator)
     target === nothing || (proj = _with_fit(proj, frame_box(target; margin = frame_margin)))
     clip = target === nothing ? (;) : (; clip = true)
-    polygons = AoV.data(values) * AoV.mapping(key; color) * AoV.geoshape(geo; merge(geoshape_kw, (; projection = proj))...) *
-               AoV.visual(; stroke, strokeWidth, clip...) *
+    polygons = AoV.data(values) * _region_mapping(key, color, _stroke_key(stroke)) * AoV.geoshape(geo; merge(geoshape_kw, (; projection = proj))...) *
+               AoV.visual(; _neutral_fill(color, context_color)..., _fixed_stroke(_stroke_key(stroke))..., strokeWidth, clip...) *
                AoV.config(encoding = merge(Dict{String,Any}("tooltip" => tooltip), _color_legend(values, color)))
     layers = ctx === nothing ? polygons : _context_layer(ctx, proj; color = context_color, stroke, strokeWidth, clip) + polygons
     outline === nothing || (layers = layers + _outline_layer(outline, proj; color = outline_color, width = outline_width, clip))
-    labels === nothing || (layers = layers + _label_layers(values, geo, get(geoshape_kw, :key, key), labels, label_at, tooltip; clip))
+    labels === nothing || (layers = layers + _label_layers(values, geo, get(geoshape_kw, :key, key), labels, label_at, label_moved, tooltip; clip))
     marks === nothing || (layers = layers + (isempty(clip) ? marks : marks * AoV.visual(; clip...)))
     # A colour legend's labels that would touch are dropped (`labelOverlap`),
     # keeping at least 8 px between the ones shown.
