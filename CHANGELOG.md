@@ -15,12 +15,13 @@ failing at run time.
 
 - On a framed `choropleth`, a name that would be cut at the map's edge moves
   inward just far enough to be whole, at every map width, so also as the divider
-  moves. A name wholly beyond the edge is not drawn. Hover and click on a moved
-  name act on its region as before. Before, names were clipped at the edge, and
-  `moved` was the only way around it. Maps without a frame are unchanged. There
-  is no new keyword. A name's width is estimated, so a name can move a few pixels
-  further than needed. Moved names are not checked against each other or against
-  borders; `moved` still separates two names.
+  moves. A name that would have to move more than 24 px is not drawn, so a name
+  stays near its region. Hover and click on a moved name act on its region as
+  before. Before, names were clipped at the edge, and `moved` was the only way
+  around it. Maps without a frame are unchanged. There is no new keyword. A name's
+  width is estimated, so a name can move a few pixels further than needed. Moved
+  names are not checked against each other or against borders; `moved` still
+  separates two names.
 
 ## 0.1.10
 

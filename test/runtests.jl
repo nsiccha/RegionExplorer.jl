@@ -332,11 +332,13 @@ end
     @test lab["a"]["label_text"] == "Nord-\nOst" && lab["a"]["key"] == "k-a"
     @test lab["a"]["label_lon"] ≈ 13.25 && lab["a"]["label_lat"] ≈ 52.25
     # On a framed map the browser fits each name to the map's edge, on the halo and the type alike:
-    # moved inward until whole, or font size 0, which neither draws nor catches the mouse.
+    # moved inward until whole, or, past the limit, font size 0, which neither draws nor catches the mouse.
     for m in mk[4:5]
         @test occursin("scale('projection', [datum.label_lon, datum.label_lat])", m["fontSize"]["expr"])
         @test occursin("width", m["fontSize"]["expr"]) && occursin("height", m["fontSize"]["expr"])
         @test endswith(m["fontSize"]["expr"], "? 11 : 0")
+        @test occursin("abs($(m["dx"]["expr"])) <= 24", m["fontSize"]["expr"])
+        @test occursin("abs($(m["dy"]["expr"])) <= 24", m["fontSize"]["expr"])
         @test startswith(m["dx"]["expr"], "clamp(") && occursin("datum.label_hw", m["dx"]["expr"])
         @test startswith(m["dy"]["expr"], "clamp(") && occursin("height - datum.label_below", m["dy"]["expr"])
     end

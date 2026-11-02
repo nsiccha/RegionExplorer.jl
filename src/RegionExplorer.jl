@@ -699,6 +699,7 @@ const _LABEL_FONT_SIZE = 11
 const _LABEL_LINE_HEIGHT = 13   # Vega's line height: the font size plus 2
 const _LABEL_PADDING = 2.5      # the 1.5 px halo and 1 px of air
 const _LABEL_ABOVE = _LABEL_LINE_HEIGHT / 2 + _LABEL_PADDING   # how far every name reaches above its point
+const _LABEL_MAX_MOVE = 24      # pixels: further, and a name lands on another region too often
 
 # A letter's width in em, in bold sans-serif. A Vega-Lite spec cannot measure
 # text, so this table stands in, set for the wide faces: of the 503 name lines
@@ -719,19 +720,22 @@ end
 # On a framed map, what clips a name is its edge, and how far the map reaches
 # beyond the frame depends on its width: known in the browser only, and changing
 # with the divider. So the browser decides, from each name's extent. A name that
-# would be cut moves inward just far enough to be whole; one wholly beyond the
-# edge, or wider than the map, takes font size 0, which neither draws nor catches
-# the mouse. `moved` positions are treated like any other point.
+# would be cut moves inward just far enough to be whole. One that would have to
+# move further than _LABEL_MAX_MOVE, or that is larger than the map, takes font
+# size 0, which neither draws nor catches the mouse. Without that limit a long
+# name whose point lies off the map travels up to its whole width, and on the 400
+# counties of Germany 19 % of the moved names then ended outside their own region
+# (at 24 px 5 %; of the names that do not move, 4 %). `moved` positions are treated
+# like any other point.
 const _LABEL_POINT = "scale('projection', [datum.label_lon, datum.label_lat])"
+const _LABEL_DX = "clamp($_LABEL_POINT[0], datum.label_hw, width - datum.label_hw) - $_LABEL_POINT[0]"
+const _LABEL_DY = "clamp($_LABEL_POINT[1], $_LABEL_ABOVE, height - datum.label_below) - $_LABEL_POINT[1]"
 const _LABEL_SHOWN = string(
-    "abs($_LABEL_POINT[0] - width / 2) < width / 2 + datum.label_hw - $_LABEL_PADDING && ",
-    "$_LABEL_POINT[1] + datum.label_below > $_LABEL_PADDING && ",
-    "$_LABEL_POINT[1] - $_LABEL_ABOVE < height - $_LABEL_PADDING && ",
+    "abs($_LABEL_DX) <= $_LABEL_MAX_MOVE && abs($_LABEL_DY) <= $_LABEL_MAX_MOVE && ",
     "2 * datum.label_hw <= width && $_LABEL_ABOVE + datum.label_below <= height")
 _label_fit(::@NamedTuple{}) = (; fontsize = _LABEL_FONT_SIZE)
 _label_fit(::NamedTuple) = (; fontSize = Dict("expr" => "$_LABEL_SHOWN ? $_LABEL_FONT_SIZE : 0"),
-    dx = Dict("expr" => "clamp($_LABEL_POINT[0], datum.label_hw, width - datum.label_hw) - $_LABEL_POINT[0]"),
-    dy = Dict("expr" => "clamp($_LABEL_POINT[1], $_LABEL_ABOVE, height - datum.label_below) - $_LABEL_POINT[1]"))
+    dx = Dict("expr" => _LABEL_DX), dy = Dict("expr" => _LABEL_DY))
 _label_extents(texts, ::@NamedTuple{}) = (;)
 function _label_extents(texts, ::NamedTuple)
     extents = _label_extent.(texts)
@@ -848,7 +852,7 @@ A region among its neighbours:
   there and leaves the others at their centroids; a key the rows do not hold is
   ignored, so one table serves every level. On a framed map a name that would
   be cut at the map's edge moves inward just far enough to be whole, at every
-  width; one wholly beyond the edge is not drawn.
+  width; one that would have to move more than 24 px is not drawn.
 
 Geometry by address (`geo`, `context`'s and `outline`'s `geo`) keeps every
 page and fragment free of it; only rows, the frame box and name points enter
