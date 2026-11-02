@@ -10,12 +10,13 @@ using HTMXObjects
 import AlgebraOfVega as AoV
 import GeoInterface as GI
 import GeometryOps as GO
+import SpecialFunctions
 import Tables
 
 export missingish, de_number, de_int, de_percent, de_signed_percent,
     de_compact, de_compact_interval, de_compact_estimate, estimate_lines, url_base, assets_prefix, risk_level, risk_inline, risk_badge, numcell,
     simulated_badge, GERMAN, POINTER, captioned, merge_features_by_key,
-    geo_subset, frame_box, frame_neighbours, choropleth, ranking, Column, explorer_table, zoom_links, zoom_link, switch_pills, breadcrumb,
+    geo_subset, frame_box, frame_neighbours, choropleth, ranking, funnel, funnel_limits, Column, explorer_table, zoom_links, zoom_link, switch_pills, breadcrumb,
     chart_click_script, TOUCH_HINT, explorer_layout, region_body, explorer_assets,
     glossary, kpi_tile, kpi_row, explorer_page
 
@@ -896,6 +897,171 @@ function ranking(values; label, value, xlabel, ylabel, tooltip = Any[], color = 
            AoV.visual(AoV.Makie.Scatter; color, markersize = 9) *
            AoV.config(height = 22 * length(labels) + 40,
                       encoding = Dict("y" => Dict("sort" => order), "tooltip" => tooltip)) * POINTER * GERMAN
+end
+
+# --- Funnel plot ------------------------------------------------------------------
+
+"""
+    funnel_limits(pooled, exposure; level = 0.95, model = :poisson) -> (lo, hi)
+
+The range around the `pooled` rate that a unit with this `exposure` reaches by
+chance alone with probability `level` (normal approximation; `z` is the
+two-sided normal quantile of `level`: 1.96 for 0.95, 3.09 for 0.998).
+
+- `model = :poisson`: a rate of events per unit of exposure (complaints per
+  child and quarter, cases per inhabitant and year).
+  `pooled ± z·√(pooled / exposure)`, the lower limit at least 0.
+- `model = :binomial`: a share of `exposure` trials (the share of children, of
+  firms). `pooled ± z·√(pooled·(1 − pooled) / exposure)`, both limits within
+  0 and 1.
+
+A unit whose own rate lies outside the limits at its own exposure is unusual
+at that level (`funnel` draws the limits as curves). The limits count chance
+alone (no overdispersion term): where units differ for real reasons and the
+exposures are large (whole regions with 100.000 inhabitants), most units lie
+outside them.
+"""
+function funnel_limits(pooled, exposure; level = 0.95, model = :poisson)
+    z = _funnel_z(level)
+    exposure > 0 || throw(ArgumentError("funnel_limits: exposure must be positive; got $exposure"))
+    if model === :poisson
+        pooled >= 0 || throw(ArgumentError("funnel_limits: a Poisson rate is at least 0; got pooled = $pooled"))
+        half = z * sqrt(pooled / exposure)
+        return (max(pooled - half, 0.0), pooled + half)
+    elseif model === :binomial
+        0 <= pooled <= 1 || throw(ArgumentError("funnel_limits: a binomial share lies within 0 and 1; got pooled = $pooled"))
+        half = z * sqrt(pooled * (1 - pooled) / exposure)
+        return (max(pooled - half, 0.0), min(pooled + half, 1.0))
+    end
+    throw(ArgumentError("funnel_limits: model is :poisson or :binomial; got $(repr(model))"))
+end
+
+function _funnel_z(level)
+    0 < level < 1 || throw(ArgumentError("a funnel limit's level is a probability between 0 and 1 " *
+                                         "(0.95, 0.998); got $level"))
+    return sqrt(2) * SpecialFunctions.erfinv(level)
+end
+
+# "95", "99,8": a level as a German percentage without trailing zeros.
+_level_text(level) = rstrip(rstrip(de_number(100 * level; digits = 3), '0'), ',')
+
+_field_title(f::Pair) = (first(f), string(last(f)))
+_field_title(f) = (f, string(f))
+
+const _FUNNEL_DASHES = (:dash, :dot, :dashdot, :dashdotdot)
+const _FUNNEL_GREY = "#9a9a9a"
+const _FUNNEL_COLORS = ("#8a8985", "#2a78d6")   # observed, estimate (ranking's blue)
+
+"""
+    funnel(values; exposure, rate, label, xlabel, ylabel, estimate = nothing,
+           pooled = nothing, limits = (0.95, 0.998), model = :poisson, periods = 1,
+           per = 1, series = ("beobachtet", "Schätzung"), digits = 1,
+           tooltip = [], height = 420)
+
+Funnel plot: each unit's (a region's, a facility's) `rate` over its
+`exposure`, between the control limits around the pooled rate. A small unit's
+rate varies more by chance alone, so the limits form a funnel that narrows
+to the right, and only a unit outside it is unusual. `values` has one row per
+unit; `exposure` (horizontal axis), `rate` and `label` name its columns.
+
+- `rate` is per one unit of exposure (`events / exposure`), as are `pooled` and
+  `estimate`. `per = 100` shows every rate per 100 (the axis, tooltips and
+  limits): complaints per 100 children.
+- `label` is the unit's name in the tooltip: a column, or `column => title`
+  (`:name => "Einrichtung"`).
+- `limits` are the levels of the limit curves (dashed, dotted, …), from
+  `funnel_limits` with `model` (`:poisson` for a rate of events, `:binomial`
+  for a share). `pooled` is the rate they are centred on, drawn as a solid
+  line; by default the exposure-weighted mean of `rate` over the drawn rows.
+- `periods`: how much exposure one unit on the horizontal axis carries. A rate
+  per child and quarter over four quarters, plotted over the children, has
+  `periods = 4`, and the limits at `n` children are those of `4n`
+  child-quarters.
+- `estimate` (optional) is a column of model estimates, such as a shrunk
+  (Bayes) median. Each unit is then drawn twice, its observed rate as an open
+  dot and its estimate as a filled one, joined by a bar, and `series` names
+  the two in the legend and tooltip.
+- The tooltip shows the label, exposure, observed rate and estimate (`digits`
+  decimals); `tooltip` adds entries after these (fields of `values`).
+- A row without its exposure or rate is not drawn; an exposure of 0 or less is
+  an `ArgumentError`.
+
+Every column of `values` stays on its dots, so a click (`chart_click_script`)
+gets the unit's own row. Clickable (`POINTER`) with German numbers
+(`GERMAN`).
+"""
+function funnel(values; exposure, rate, label, xlabel, ylabel, estimate = nothing, pooled = nothing,
+                limits = (0.95, 0.998), model = :poisson, periods = 1, per = 1,
+                series = ("beobachtet", "Schätzung"), digits = 1, tooltip = Any[], height = 420)
+    cols = Tables.columntable(values)
+    label_col, label_title = _field_title(label)
+    xs, ys = cols[exposure], cols[rate]
+    est = estimate === nothing ? nothing : cols[estimate]
+    keep = [i for i in eachindex(xs) if !missingish(xs[i]) && !missingish(ys[i])]
+    isempty(keep) && throw(ArgumentError("funnel: no row has both `$exposure` and `$rate`"))
+    for i in keep
+        xs[i] > 0 || throw(ArgumentError("funnel: an exposure must be positive; row $i of `$exposure` is $(xs[i])"))
+    end
+    periods > 0 || throw(ArgumentError("funnel: periods must be positive; got $periods"))
+    length(series) == 2 || throw(ArgumentError("funnel: series names the observed rate and the estimate; got $(repr(series))"))
+    p = pooled === nothing ? sum(ys[i] * xs[i] for i in keep) / sum(xs[i] for i in keep) : pooled
+
+    base = map(c -> identity.(c[keep]), cols)
+    x = Float64.(xs[keep])
+    observed = per .* Float64.(ys[keep])
+    estimated = est === nothing ? nothing : [missingish(v) ? missing : per * Float64(v) for v in est[keep]]
+    fmt = ",.$(digits)f"
+    X, Y = :funnel_x => xlabel, :funnel_y => ylabel
+
+    # The limit curves on a geometric grid, so they stay smooth where they bend
+    # most (the small units), and the pooled rate as a line along them.
+    grid = exp.(range(log(0.9 * minimum(x)), log(1.05 * maximum(x)); length = 100))
+    line_tip = AoV.config(encoding = Dict("tooltip" => Any[
+        Dict("field" => "funnel_line", "title" => "Linie"),
+        Dict("field" => "funnel_x", "title" => xlabel, "format" => ",~f"),
+        Dict("field" => "funnel_y", "title" => ylabel, "format" => fmt)]))
+    layers = nothing
+    add(l) = (layers = layers === nothing ? l : layers + l)
+    for (k, level) in enumerate(sort(collect(limits); rev = true))
+        bounds = [funnel_limits(p, g * periods; level, model) for g in grid]
+        name = _level_text(level) * "-%-Grenze"
+        table = (; funnel_x = vcat(grid, grid), funnel_y = per .* vcat(first.(bounds), last.(bounds)),
+                   funnel_line = vcat(fill(name * " unten", length(grid)), fill(name * " oben", length(grid))))
+        dash = _FUNNEL_DASHES[mod1(length(limits) - k + 1, length(_FUNNEL_DASHES))]
+        add(AoV.data(table) * AoV.mapping(X, Y; group = :funnel_line) *
+            AoV.visual(AoV.Makie.Lines; color = _FUNNEL_GREY, linestyle = dash) * line_tip)
+    end
+    mean_line = (; funnel_x = [first(grid), last(grid)], funnel_y = fill(per * p, 2), funnel_line = fill("Gesamt", 2))
+    add(AoV.data(mean_line) * AoV.mapping(X, Y) * AoV.visual(AoV.Makie.Lines; color = _FUNNEL_GREY) * line_tip)
+
+    point_tip = AoV.config(encoding = Dict("tooltip" => Any[
+        Dict("field" => string(label_col), "title" => label_title),
+        Dict("field" => "funnel_x", "title" => xlabel, "format" => ",~f"),
+        Dict("field" => "funnel_observed", "title" => series[1], "format" => fmt),
+        (estimated === nothing ? () : (Dict("field" => "funnel_estimate", "title" => series[2], "format" => fmt),))...,
+        tooltip...]))
+    points(y, name, rows = eachindex(x)) = merge(map(c -> c[rows], base),
+        (; funnel_x = x[rows], funnel_y = identity.(y[rows]), funnel_series = fill(name, length(rows)), funnel_observed = observed[rows],
+           (estimated === nothing ? (;) : (; funnel_estimate = identity.(estimated[rows])))...))
+    if estimated === nothing
+        add(AoV.data(points(observed, series[1])) * AoV.mapping(X, Y) *
+            AoV.visual(AoV.Makie.Scatter; color = last(_FUNNEL_COLORS), markersize = 8) * point_tip)
+        return layers * AoV.config(; height) * POINTER * GERMAN
+    end
+    has = findall(!ismissing, estimated)
+    shown = Float64.(estimated[has])
+    bars = merge(points(estimated, series[2], has),
+                 (; funnel_lo = min.(observed[has], shown), funnel_hi = max.(observed[has], shown)))
+    color = :funnel_series => ""
+    add(AoV.data(bars) * AoV.mapping(X, :funnel_lo => ylabel, :funnel_hi) *
+        AoV.visual(AoV.Makie.Rangebars; color = "#b7d3f6") * point_tip)
+    add(AoV.data(points(observed, series[1])) * AoV.mapping(X, Y; color) *
+        AoV.visual(AoV.Makie.Scatter; filled = false, markersize = 8) * point_tip)
+    add(AoV.data(points(estimated, series[2], has)) * AoV.mapping(X, Y; color) *
+        AoV.visual(AoV.Makie.Scatter; markersize = 8) * point_tip)
+    return layers * AoV.config(; height, config = Dict("legend" => Dict("orient" => "top")),
+                               scales = AoV.scales(Color = (; categories = collect(series), palette = collect(_FUNNEL_COLORS)))) *
+           POINTER * GERMAN
 end
 
 """
