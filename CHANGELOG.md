@@ -11,6 +11,23 @@ floor, for example `[compat] RegionExplorer = "0.1.1"`, so an environment that
 pins an older RegionExplorer commit is refused when it resolves instead of
 failing at run time.
 
+## 0.1.15
+
+- `funnel(values; exposure, rate, label, xlabel, ylabel, …)` draws a funnel
+  plot: each unit's rate over its exposure, between control limits around the
+  pooled rate (95 % dashed and 99.8 % dotted by default, `limits = …`), the
+  pooled rate as a solid line. With `estimate = :column` each unit also shows a
+  model estimate (a shrunk Bayes median) as a filled dot beside its observed
+  rate, joined by a bar. `per = 100` shows rates per 100, `periods` scales the
+  exposure behind the limits (a rate per child and quarter over the children),
+  `model = :binomial` draws limits for a share. German numbers, clickable, and
+  every column of `values` stays on its dot for `chart_click_script`. It is the
+  generalised form of SQKM's app-local `funnel_spec`.
+- `funnel_limits(pooled, exposure; level = 0.95, model = :poisson)` returns the
+  limits `(lo, hi)` at one exposure, for flagging a unit outside them.
+- New dependency: SpecialFunctions (`erfinv`, for the normal quantile of a
+  level). AlgebraOfVega's dependencies already load it.
+
 ## 0.1.14
 
 - A range with a negative bound reads "bis" instead of a dash in

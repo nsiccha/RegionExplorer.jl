@@ -2,7 +2,7 @@
 
 The reusable core of a "region map + drill-down table" dashboard built on
 HTMXObjects.jl and AlgebraOfVega.jl: German number formatting, captioned
-charts, choropleth maps that zoom in place, rankings, one regroupable
+charts, choropleth maps that zoom in place, rankings, funnel plots, one regroupable
 master/detail table driven by column definitions (`Column`, `explorer_table`),
 zoom links, switch pills and breadcrumbs, chart clicks that update the table, the
 map-left/view-right layout shell (`explorer_layout`, `region_body`,
