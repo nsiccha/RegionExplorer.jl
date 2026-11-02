@@ -11,6 +11,17 @@ floor, for example `[compat] RegionExplorer = "0.1.1"`, so an environment that
 pins an older RegionExplorer commit is refused when it resolves instead of
 failing at run time.
 
+## 0.1.12
+
+- The page stays inside the window at every divider position, also with a
+  searchable `explorer_table` in the view pane. RegionExplorer now requires
+  HTMXObjects 0.1.40, whose table toolbar (the search label, its field and the
+  row count) wraps inside a column too narrow for one line. Before, a view pane
+  narrower than about 480 px (on a 1600 px window, the map past about two thirds
+  of the width, End on the divider included) let the toolbar reach past the
+  window, and the whole page scrolled sideways. The table itself already
+  scrolled inside its own box. RegionExplorer's own code is unchanged.
+
 ## 0.1.11
 
 - On a framed `choropleth`, a name that would be cut at the map's edge moves
