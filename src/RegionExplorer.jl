@@ -240,24 +240,13 @@ simulated_badge(label = "simulierte Daten"; class = "region-explorer-sim") =
 # (German number format 1.234,5, German dates and times, horizontal x labels)
 # and clickable charts add `* POINTER`.
 #
-# The time locale is d3's de-DE (`d3-time-format/locale/de-DE.json`): it names
-# days and months. Order and clock come from format strings, which Vega
+# AlgebraOfVega supplies d3's de-DE number and time locale. Date order and
+# clock come from format strings, which Vega
 # defaults to US ones (`03 PM`, `Okt 11`, `Okt 26, 2026`), so GERMAN also sets
 # them: a time axis picks one per tick spacing (`15:00`, `Di 6.`, `11. Okt`,
 # `März`, `2026`) and a tooltip or text date reads `26.10.2026`. A field with
 # a `timeUnit` keeps Vega-Lite's own tooltip format; give it a `format`.
-const _DE_TIME_LOCALE = Dict(
-    "dateTime" => "%A, der %e. %B %Y, %X", "date" => "%d.%m.%Y", "time" => "%H:%M:%S",
-    "periods" => ["AM", "PM"],
-    "days" => ["Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"],
-    "shortDays" => ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"],
-    "months" => ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August",
-                 "September", "Oktober", "November", "Dezember"],
-    "shortMonths" => ["Jan", "Feb", "Mrz", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"])
-const GERMAN = AoV.config(config = Dict(
-    "locale" => Dict("number" => Dict("decimal" => ",", "thousands" => ".", "grouping" => [3],
-                                      "currency" => ["", " €"]),
-                     "time" => _DE_TIME_LOCALE),
+const GERMAN = AoV.locale_config(:de) * AoV.config(config = Dict(
     "timeFormat" => "%d.%m.%Y",
     "axisTemporal" => Dict("format" => Dict("milliseconds" => ".%L", "seconds" => ":%S",
                                             "minutes" => "%H:%M", "hours" => "%H:%M",

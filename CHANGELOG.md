@@ -11,6 +11,13 @@ floor, for example `[compat] RegionExplorer = "0.1.1"`, so an environment that
 pins an older RegionExplorer commit is refused when it resolves instead of
 failing at run time.
 
+## 0.1.13
+
+- `GERMAN` now uses AlgebraOfVega's built-in de-DE locale instead of a local
+  copy, requiring AlgebraOfVega 0.2.15. Currency formatting uses d3's
+  non-breaking space before `€`. German date and time formats and horizontal
+  x-axis labels remain unchanged; apps keep using `RegionExplorer.GERMAN`.
+
 ## 0.1.12
 
 - The page stays inside the window at every divider position, also with a
