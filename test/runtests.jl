@@ -119,6 +119,14 @@ end
     @test estimate_lines(1_397_680, 1_397_680, 1_397_680) == "1.397.680"
     @test estimate_lines(76_200, missing, 103_000) == "76 Tsd."
     @test estimate_lines(missing, 60_100, 103_000) == "–"
+    # A negative bound makes the range a "bis" range, as HTMXObjects'
+    # format_interval writes it: a dash after a minus sign reads as one more
+    # minus ("−60–30 Tsd.").
+    @test de_compact_interval(-61_000, 30_000) == "−60 bis 30 Tsd."
+    @test de_compact_interval(-61_000, -25_000) == "−61 bis −25 Tsd."
+    @test de_compact_estimate(-42_000, -61_000, -25_000) == "−42 Tsd. (−61 bis −25 Tsd.)"
+    @test sprint(show, "text/html", estimate_lines(-42_000, -61_000, -25_000)) ==
+          "<span class=\"region-explorer-estimate\"><span>−42 Tsd.</span> <small>(−61 bis −25 Tsd.)</small></span>"
 end
 
 @testset "URL helpers" begin
@@ -708,6 +716,17 @@ end
     @test_throws ArgumentError Column("B"; cell = estimate, sort_keys = interval_sort_keys(; texts = DE))
     # refused by HTMXObjects: a menu of one order
     @test_throws ArgumentError Column("B"; cell = estimate, sort_keys = ["Schätzwert" => r -> r.mean])
+    # A fractional estimate (a ratio) is HTMXObjects' format_interval in the
+    # cell, with the same sort orders (regionexplorer-use §4; snag
+    # de-fractional-es-e923fd7e).
+    ratios = [(id = "R1", name = "Methode A", q50 = 1.46, q025 = 0.89, q975 = 2.29),
+              (id = "R2", name = "Methode B", q50 = -0.42, q025 = -0.61, q975 = -0.25)]
+    ratio_col = Column("Verhältnis"; cell = r -> format_interval(r.q50, r.q025, r.q975; texts = DE),
+                       sort_keys = interval_sort_keys(r -> r.q50, r -> r.q025, r -> r.q975; texts = DE))
+    t = html(explorer_table(ratios; columns = [Column("Methode"; cell = r -> r.name), ratio_col],
+                            key = r -> r.id, id = "t-ratio", detail_url = r -> "/r/" * r.id))
+    @test occursin("1,5 (0,9–2,3)", t) && occursin(" bis ", t)
+    @test occursin(sort_attr(h.td(; interval_sort_values(1.46, 0.89, 2.29)...)), t)
 end
 
 @testset "Builders render" begin
