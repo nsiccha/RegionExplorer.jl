@@ -11,6 +11,20 @@ floor, for example `[compat] RegionExplorer = "0.1.1"`, so an environment that
 pins an older RegionExplorer commit is refused when it resolves instead of
 failing at run time.
 
+## 0.1.14
+
+- A range with a negative bound reads "bis" instead of a dash in
+  `de_compact_interval`, `de_compact_estimate` and `estimate_lines`:
+  `"−60 bis 30 Tsd."`, `"−42 Tsd. (−61 bis −25 Tsd.)"`. Before, a dash after a
+  minus sign read as one more minus (`"−61–−25 Tsd."`). HTMXObjects'
+  `format_interval` already writes German ranges that way. Positive ranges are
+  unchanged.
+- `de_compact`'s docstring names the helpers for fractional estimates. They
+  are HTMXObjects' `format_interval(est, lo, hi; texts = table_texts(:de))` and
+  `format_number`, not `de_number` with digits an app picks itself. A test
+  checks that an `explorer_table` column takes `format_interval` with
+  `interval_sort_keys`.
+
 ## 0.1.13
 
 - `GERMAN` now uses AlgebraOfVega's built-in de-DE locale instead of a local

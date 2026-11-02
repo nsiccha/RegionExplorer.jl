@@ -92,6 +92,11 @@ end
 _compact_text(x, e, d) = de_number(Float64(x) / 10.0^e; digits = d)
 _with_unit(s, name) = isempty(name) ? s : s * " " * name
 
+# Two bounds as a range. A dash between a minus sign and a number reads as one
+# more minus ("−61–−25 Tsd."), so a range with a negative bound says "bis", as
+# HTMXObjects' `format_interval` does with German texts.
+_range_text(l, u) = l * (startswith(l, "−") || startswith(u, "−") ? " bis " : "–") * u
+
 """
     de_compact(x; sd = nothing, sigdigits = 2, from = 10_000)
 
@@ -100,7 +105,9 @@ _with_unit(s, name) = isempty(name) ? s : s * " " * name
 With an uncertainty `sd` the last digit is its decade (76.200 ± 11.000 is
 "80 Tsd."); without one (`nothing`, missing or ≤ 0), `sigdigits` significant
 digits, never cutting the unit's whole part. Never finer than whole units: for
-counts and other whole-unit quantities (`de_number` writes fractions).
+counts and other whole-unit quantities. A fractional estimate (a ratio, a
+slope) is HTMXObjects' `format_interval(est, lo, hi; texts = table_texts(:de))`,
+a lone fractional value `format_number(x; texts = table_texts(:de), sigdigits)`.
 """
 function de_compact(x; sd = nothing, sigdigits = 2, from = 10_000)
     missingish(x) && return "–"
@@ -133,14 +140,14 @@ An interval written like `de_compact`, the unit once: both bounds in the larger
 bound's unit and rounded at the same place, the decade of `sd`, or without one
 of the sd a 95 % interval of this width has, `(hi - lo) / 3.92`:
 "60–100 Tsd.", "1,37–1,43 Mio.", "850–1.200". Two different bounds never read
-the same. An interval of zero width is an exact value, written once in full
-("1.397.680").
+the same, and a negative bound makes it a "bis" range ("−60 bis 30 Tsd."). An
+interval of zero width is an exact value, written once in full ("1.397.680").
 """
 function de_compact_interval(lo, hi; sd = nothing, sigdigits = 2, from = 10_000)
     (missingish(lo) || missingish(hi)) && return "–"
     lo == hi && return de_int(lo)
     e, name, d = _interval_scale(max(abs(Float64(lo)), abs(Float64(hi))), lo, hi, sd, sigdigits, from)
-    return _with_unit(_compact_text(lo, e, d) * "–" * _compact_text(hi, e, d), name)
+    return _with_unit(_range_text(_compact_text(lo, e, d), _compact_text(hi, e, d)), name)
 end
 
 # The texts of an estimate and of its interval, "1,40 Mio." and
@@ -153,7 +160,7 @@ function _compact_estimate_parts(est, lo, hi, sd, sigdigits, from)
     a = max(abs(Float64(est)), abs(Float64(lo)), abs(Float64(hi)))
     e, name, d = _interval_scale(a, lo, hi, sd, sigdigits, from)
     return _with_unit(_compact_text(est, e, d), name),
-           "(" * _with_unit(_compact_text(lo, e, d) * "–" * _compact_text(hi, e, d), name) * ")"
+           "(" * _with_unit(_range_text(_compact_text(lo, e, d), _compact_text(hi, e, d)), name) * ")"
 end
 
 """
