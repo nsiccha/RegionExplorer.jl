@@ -275,6 +275,13 @@ end
     @test any(t -> get(t, "field", "") == "district", vl["encoding"]["tooltip"])
     # A numeric colour's legend writes compact German numbers ("500 Tsd.", "1,5 Mio."); a category keeps its own labels.
     @test vl["encoding"]["color"]["legend"]["labelExpr"] == RegionExplorer._COMPACT_LEGEND_LABELS
+    # Its end labels are moved inside the gradient, so the chart's edge cuts none:
+    # `−3,35` on a tick just inside the start would read `3,35` (snag choropleth-legen-2e390d89).
+    @test vl["encoding"]["color"]["legend"]["encoding"]["labels"]["dx"] ==
+          Dict("value" => Dict("expr" => AlgebraOfVega._GRADIENT_LABEL_DX))
+    neg = AlgebraOfVega.to_vegalite(choropleth((AGS = ["01001", "01002"], lf = [-3.3502, -3.15]), geo; color = :lf => "log"))
+    @test neg["encoding"]["color"]["legend"]["labelExpr"] == RegionExplorer._COMPACT_LEGEND_LABELS
+    @test haskey(neg["encoding"]["color"]["legend"]["encoding"]["labels"], "dx")
     for (label, color_scale) in ((:region => "Region", (; palette = ["#1b9e77", "#d95f02"])),
                                  (:flag => "Flagge", (; colormap = :blues)))
         cv = AlgebraOfVega.to_vegalite(choropleth((AGS = ["01001", "01002"], region = ["Nord", "Süd"], flag = [true, false]), geo;
