@@ -803,8 +803,9 @@ Regions of `geo` (a GeoJSON FeatureCollection, or its address, which the
 browser loads once) coloured by a column of `values`, joined on `key`. `color` is an AoV mapping pair such as
 `:share => "Anteil (%)"`; `tooltip` lists Vega-Lite tooltip entries. The legend
 sits below the map; a numeric colour's legend writes its values from 10.000 on
-as compact German numbers ("500 Tsd.", "1,5 Mio."), and labels that would touch
-are dropped. Clickable (`POINTER`) with German numbers (`GERMAN`). To
+as compact German numbers ("500 Tsd.", "1,5 Mio."), labels that would touch
+are dropped, and a label at either end of the gradient is moved inside it, so
+the chart's edge never cuts one (AlgebraOfVega's lowering). Clickable (`POINTER`) with German numbers (`GERMAN`). To
 zoom, pass `geo_subset(geo, keys)` and the matching rows. `marks` adds layers
 on the map, e.g. points at longitude/latitude (`mapping(:lon, :lat) * visual(Scatter)`);
 a layer may carry its own `config(...)`, such as its own tooltip.

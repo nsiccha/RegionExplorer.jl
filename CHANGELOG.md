@@ -11,6 +11,18 @@ floor, for example `[compat] RegionExplorer = "0.1.1"`, so an environment that
 pins an older RegionExplorer commit is refused when it resolves instead of
 failing at run time.
 
+## 0.1.16
+
+- A numeric colour legend under a `choropleth` map shows every label whole.
+  Before, a label on a tick just inside either end of the gradient was centred
+  on its value and the chart's edge cut its outer characters, so the legend
+  stated a false number: `−3,35` read `3,35` and `−102,5 Tsd.` read
+  `2,5 Tsd.`. AlgebraOfVega 0.2.21 now moves such a label just far enough to
+  lie within the gradient, so the compat floor is `AlgebraOfVega = "0.2.21"`.
+  A label that already fits stays where it was, or moves by at most about
+  3 px. A consumer needs no legend `padding` of its own for this; one added
+  only for this can go.
+
 ## 0.1.15
 
 - `funnel(values; exposure, rate, label, xlabel, ylabel, …)` draws a funnel
