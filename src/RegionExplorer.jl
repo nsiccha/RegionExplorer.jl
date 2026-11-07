@@ -680,17 +680,34 @@ function _moved_positions(lon, lat, cols, gk, moved)
 end
 
 # Names on the coloured regions (`labels = :name`, a column of `values`), or on
-# other regions from a table of their own (`labels = (; rows, text, at, key, tooltip)`).
+# other regions from a table of their own (`labels = (; rows, text, at, key,
+# moved, interactive, tooltip)`). A name lets hover, clicks and taps through to
+# the map under it, so the reader reaches the cell or region there (on a fine
+# field a name covers several cells). A name on its own region needs nothing
+# else: the region under it gives the same row. Another level's names can be
+# handles for their own rows instead (`interactive = true`), covering what lies
+# under them.
 _label_layers(values, geo, key, labels::Symbol, label_at, label_moved, tooltip; clip) =
-    _name_layers(values, labels, label_at, geo, key, tooltip, label_moved; clip)
+    _name_layers(values, labels, label_at, geo, key, label_moved; clip)
 function _label_layers(values, geo, key, l::NamedTuple, label_at, label_moved, tooltip; clip)
     label_at === nothing || throw(ArgumentError("choropleth: names from a table of their own are placed by its `at`; drop `label_at`"))
     label_moved === nothing || throw(ArgumentError("choropleth: names from a table of their own are moved by its `moved`; drop `label_moved`"))
-    l = _fields(l, "labels", (:rows, :text, :at), (; key, tooltip = Any[], moved = nothing))
-    return _name_layers(l.rows, l.text, l.at, nothing, l.key, l.tooltip, l.moved; clip)
+    l = _fields(l, "labels", (:rows, :text, :at), (; key, tooltip = Any[], moved = nothing, interactive = false))
+    return _name_layers(l.rows, l.text, l.at, nothing, l.key, l.moved; clip, handle = _name_handle(l.interactive, l.tooltip))
 end
 _label_layers(values, geo, key, l, label_at, label_moved, tooltip; clip) = throw(ArgumentError(
-    "choropleth: `labels` is a column of `values` (`:name`) or `(; rows, text, at, key, tooltip, moved)`; got $(repr(l))"))
+    "choropleth: `labels` is a column of `values` (`:name`) or `(; rows, text, at, key, moved, interactive, tooltip)`; got $(repr(l))"))
+
+# What a name does with the pointer: `nothing` lets it through to the map under
+# the name; a tooltip (possibly empty) makes the name a handle for its own row.
+# A tooltip on names that let the pointer through would never show, so it is refused.
+_no_tooltip(t) = t === nothing || (t isa AbstractVector && isempty(t))
+_name_handle(interactive::Bool, tooltip) = interactive ? something(tooltip, Any[]) :
+    _no_tooltip(tooltip) ? nothing : throw(ArgumentError(
+        "choropleth: region names let hover, clicks and taps through to the map under them, so the `tooltip` in " *
+        "`labels` would never show. Drop `tooltip`, or pass `interactive = true` to make the names handles for " *
+        "their own rows (hover shows the tooltip, a click gives the row); they then cover what lies under them"))
+_name_handle(interactive, tooltip) = throw(ArgumentError("choropleth: `interactive` in `labels` is `true` or `false`; got $(repr(interactive))"))
 
 const _LABEL_FONT_SIZE = 11
 const _LABEL_LINE_HEIGHT = 13   # Vega's line height: the font size plus 2
@@ -733,6 +750,8 @@ const _LABEL_SHOWN = string(
 _label_fit(::@NamedTuple{}) = (; fontsize = _LABEL_FONT_SIZE)
 _label_fit(::NamedTuple) = (; fontSize = Dict("expr" => "$_LABEL_SHOWN ? $_LABEL_FONT_SIZE : 0"),
     dx = Dict("expr" => _LABEL_DX), dy = Dict("expr" => _LABEL_DY))
+_passive(::Nothing) = (; inspectable = false)   # names that let the pointer through
+_passive(handle) = (;)
 _label_extents(texts, ::@NamedTuple{}) = (;)
 function _label_extents(texts, ::NamedTuple)
     extents = _label_extent.(texts)
@@ -740,9 +759,13 @@ function _label_extents(texts, ::NamedTuple)
 end
 
 # Region names in dark type over a white halo (the same text stroked white
-# beneath), legible on every fill; a double name breaks at its hyphen. Each
-# label carries its region's row, so hovering or clicking it acts as on the region.
-function _name_layers(rows, text_col, at, geo, gk, tooltip, moved; clip)
+# beneath), legible on every fill; a double name breaks at its hyphen. With
+# `handle = nothing` both layers are `inspectable = false`: AlgebraOfVega gives
+# their marks Vega's `interactive: false`, so hover, tooltips, clicks, taps and
+# hover links reach the cell or region under the name, as they pass an
+# unfilled outline. A `handle` tooltip makes each name catch the pointer
+# itself, carrying its own row and that tooltip.
+function _name_layers(rows, text_col, at, geo, gk, moved; clip, handle = nothing)
     cols = Tables.columntable(rows)
     for c in (text_col, _at_columns(at)...)
         haskey(cols, c) || throw(ArgumentError("choropleth: no column :$c in the labelled rows (columns: $(join(keys(cols), ", ")))"))
@@ -754,9 +777,9 @@ function _name_layers(rows, text_col, at, geo, gk, tooltip, moved; clip)
                  (; label_lon = lon[keep], label_lat = lat[keep], label_text = texts),
                  _label_extents(texts, clip))
     text(; kw...) = AoV.visual(AoV.Makie.Text; font = :bold, align = (:center, :center),
-                               lineBreak = "\n", _label_fit(clip)..., clip..., kw...)
+                               lineBreak = "\n", _label_fit(clip)..., clip..., _passive(handle)..., kw...)
     base = AoV.data(rows) * AoV.mapping(:label_lon, :label_lat; text = :label_text)
-    tip = AoV.config(encoding = Dict("tooltip" => tooltip))
+    tip = AoV.config(encoding = Dict("tooltip" => handle))
     return base * text(; color = "#ffffff", stroke = "#ffffff", strokeWidth = 3, strokeOpacity = 0.85) * tip +
            base * text(; color = "#111111") * tip
 end
@@ -842,9 +865,15 @@ A region among its neighbours:
 - `labels = :name` writes that column on each region, in dark type over a
   white halo, at the centroid of the region's largest polygon, or at
   `label_at = (:lon, :lat)` columns of `values`, or at the centroids in
-  `label_at` = a GeoJSON. `labels = (; rows, text, at, key = key, tooltip = [])`
-  writes the names of other regions (another level) from a table of their
-  own, `at` being its `(:lon, :lat)` columns or their regions' GeoJSON.
+  `label_at` = a GeoJSON. `labels = (; rows, text, at, key = key, moved = nothing,
+  interactive = false, tooltip = [])` writes the names of other regions
+  (another level) from a table of their own, `at` being its `(:lon, :lat)`
+  columns or their regions' GeoJSON. Names let hover, clicks and taps through
+  to the map under them, so the reader reaches the cell or region there.
+  `interactive = true` makes another level's names handles for their own rows
+  instead: hovering one shows `tooltip`, a click gives its row, and the name
+  covers what lies under it. A `tooltip` without `interactive = true` would
+  never show and is an `ArgumentError`.
   Two names that collide: `moved = Dict(region_key => (lon, lat))` in that
   table's keywords, or `label_moved` with `labels = :name`, places those names
   there and leaves the others at their centroids; a key the rows do not hold is
