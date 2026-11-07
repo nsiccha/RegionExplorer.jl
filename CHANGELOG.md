@@ -11,6 +11,26 @@ floor, for example `[compat] RegionExplorer = "0.1.1"`, so an environment that
 pins an older RegionExplorer commit is refused when it resolves instead of
 failing at run time.
 
+## 0.1.17
+
+- Region names on a `choropleth` map let hover, clicks and taps through to the
+  map under them. A reader hovering or tapping a name now reaches the cell or
+  region beneath it: its tooltip, its `aov:click`, and its hover link to the
+  table. Before, both text layers of every name took the pointer themselves.
+  On a fine field (10 km cells) a name covered several cells, and hovering
+  there showed the name's tooltip, or nothing, instead of the cell's value.
+  This uses AlgebraOfVega 0.2.22's `visual(...; inspectable = false)`, so the
+  compat floor is `AlgebraOfVega = "0.2.22"`.
+- `labels = (; rows, text, at, …, interactive = true)` keeps another level's
+  names as handles for their own rows, as before: hovering one shows the
+  labels' `tooltip`, a click gives its row, and the name covers what lies
+  under it. `labels = :name` always lets the pointer through, since the region
+  under its name gives the same row.
+- **Breaking:** a `tooltip` in `labels = (; …)` without `interactive = true`
+  is an `ArgumentError`, because it would never show. Drop the `tooltip`
+  (names then let the pointer through), or add `interactive = true` to keep
+  the names as handles.
+
 ## 0.1.16
 
 - A numeric colour legend under a `choropleth` map shows every label whole.

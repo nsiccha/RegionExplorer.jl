@@ -338,12 +338,20 @@ end
     @test all(l -> l["projection"] == ls[1]["projection"], ls)
     @test ls[1]["projection"]["type"] == "mercator" && flat(ls[1]["projection"]["fit"]["geometry"]["coordinates"]) ≈ flat(box)
     @test all(x -> get(x, "clip", false) === true, mk)
-    # Names: dark type over a white halo, a double name broken at the hyphen, at the region's centroid,
-    # each label carrying its region's row (so hovering or clicking it acts as on the region).
+    # Names: dark type over a white halo, a double name broken at the hyphen, at the region's centroid.
     @test mk[4]["stroke"] == "#ffffff" && mk[5]["color"] == "#111111" && mk[5]["lineBreak"] == "\n"
     lab = Dict(r["AGS"] => r for r in ls[5]["data"]["values"])
     @test lab["a"]["label_text"] == "Nord-\nOst" && lab["a"]["key"] == "k-a"
     @test lab["a"]["label_lon"] ≈ 13.25 && lab["a"]["label_lat"] ≈ 52.25
+    # Both name layers let hover, clicks and taps through to the region under the name
+    # (snag odlplaus-draws-a-cbc8de43): AlgebraOfVega's `aov-passive` style, which its
+    # runtime turns into Vega's `interactive: false`, and no tooltip of their own.
+    # The regions under them keep theirs.
+    passive(m) = (s = get(m, "style", nothing); s == "aov-passive" || (s isa AbstractVector && "aov-passive" in s))
+    @test passive(mk[4]) && passive(mk[5])
+    @test ls[4]["encoding"]["tooltip"] === nothing && ls[5]["encoding"]["tooltip"] === nothing
+    @test !any(passive, mk[1:3])
+    @test any(t -> get(t, "field", "") == "name", ls[2]["encoding"]["tooltip"])
     # On a framed map the browser fits each name to the map's edge, on the halo and the type alike:
     # moved inward until whole, or, past the limit, font size 0, which neither draws nor catches the mouse.
     for m in mk[4:5]
@@ -422,6 +430,32 @@ end
                                                             moved = Dict("N" => (14.9, 52.4), "Z" => (1.0, 1.0)))))["layer"]
     placed = Dict(r["AGS"] => r for r in named[end]["data"]["values"])
     @test placed["N"]["label_lon"] == 14.9 && placed["N"]["label_lat"] == 52.4
+    # Another level's names let the pointer through to the coloured units under them by default.
+    @test passive(named[end]["mark"]) && passive(named[end-1]["mark"]) && named[end]["encoding"]["tooltip"] === nothing
+    # `interactive = true` keeps them handles for their own rows: their tooltip, their row, no passive style.
+    statetip = Any[Dict("field" => "name", "title" => "Bundesland")]
+    handles = lowered(choropleth(vals, units; color, labels = (; rows = states, text = :name, at = level, key = :AGS,
+                                                              interactive = true, tooltip = statetip)))["layer"]
+    for l in handles[end-1:end]
+        @test !passive(l["mark"]) && only(l["encoding"]["tooltip"])["title"] == "Bundesland"
+    end
+    @test Set(r["name"] for r in handles[end]["data"]["values"]) == Set(["Rot", "Nord"])
+    # A handle without a tooltip still gives its row on a click.
+    bare = lowered(choropleth(vals, units; color, labels = (; rows = states, text = :name, at = level, key = :AGS,
+                                                           interactive = true)))["layer"]
+    @test !passive(bare[end]["mark"])
+    # A tooltip on names that let the pointer through would never show: refused, naming both ways out.
+    tipmsg = try
+        choropleth(vals, units; color, labels = (; rows = states, text = :name, at = level, key = :AGS, tooltip = statetip))
+        ""
+    catch e
+        e isa ArgumentError ? e.msg : rethrow()
+    end
+    @test occursin("Drop `tooltip`", tipmsg) && occursin("interactive = true", tipmsg)
+    # An empty tooltip (or none) is no tooltip.
+    @test passive(lowered(choropleth(vals, units; color, labels = (; rows = states, text = :name, at = level, key = :AGS,
+                                                                   tooltip = Any[], interactive = false)))["layer"][end]["mark"])
+    @test_throws ArgumentError choropleth(vals, units; color, labels = (; rows = states, text = :name, at = level, interactive = "yes"))
     @test placed["R"]["label_lon"] ≈ 13.5 && placed["R"]["label_lat"] ≈ 52.25
     @test sort(collect(keys(placed))) == ["N", "R"]
     onmap = lowered(choropleth(vals, units; color, labels = :name, label_moved = Dict("a" => (13.1, 52.1))))["layer"]
