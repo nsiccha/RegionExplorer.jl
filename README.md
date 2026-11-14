@@ -138,6 +138,16 @@ choropleth(cell_rows, "/geo/cells.geojson"; key = :cell, color = :estimate => "F
                      moved = Dict("12" => (13.75, 51.95))))     # Brandenburg off Berlin
 ```
 
+Cells that are longitude/latitude boxes (census grid squares) draw about twice
+as fast as boxes than as polygons, with the same picture. Write their box table
+once in the data build and pass `cell_boxes` wherever a `geo` goes:
+
+```julia
+boxes = cell_box_table(cells_geojson; key = :cell)   # :cell, :west, :south, :east, :north
+# serve AlgebraOfVega.rows_json(boxes) at "/geo/cells-boxes"
+choropleth(cell_rows, cell_boxes(AlgebraOfVega.by_url(boxes, "/geo/cells-boxes")); key = :cell, …)
+```
+
 A map whose data are its points colours no region. `color = nothing` draws them
 as a neutral, clickable background, in the `context` grey:
 

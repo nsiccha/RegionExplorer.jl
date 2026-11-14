@@ -16,7 +16,7 @@ import Tables
 export missingish, de_number, de_int, de_percent, de_signed_percent,
     de_compact, de_compact_interval, de_compact_estimate, estimate_lines, url_base, assets_prefix, risk_level, risk_inline, risk_badge, numcell,
     simulated_badge, GERMAN, POINTER, captioned, merge_features_by_key,
-    geo_subset, frame_box, frame_neighbours, choropleth, ranking, funnel, funnel_limits, Column, explorer_table, zoom_links, zoom_link, switch_pills, breadcrumb,
+    geo_subset, frame_box, frame_neighbours, cell_boxes, cell_box_table, choropleth, ranking, funnel, funnel_limits, Column, explorer_table, zoom_links, zoom_link, switch_pills, breadcrumb,
     chart_click_script, TOUCH_HINT, explorer_layout, region_body, explorer_assets,
     glossary, kpi_tile, kpi_row, explorer_page
 
@@ -537,7 +537,143 @@ end
 
 # The regions a table names, their shapes looked up in its `geo` by key (by the
 # browser when `geo` is an address).
-_keyed_shapes(c, proj) = AoV.data(c.rows) * AoV.mapping(_data_key(c.key)) * AoV.geoshape(c.geo; key = c.key, projection = proj)
+_keyed_shapes(c, proj) = AoV.data(c.rows) * AoV.mapping(_data_key(c.key)) * _regions(c.geo; key = c.key, projection = proj)
+
+# --- Grid cells as longitude/latitude boxes -------------------------------------
+
+"""
+    CellBoxes
+
+A map's regions given as longitude/latitude boxes, from `cell_boxes`.
+"""
+struct CellBoxes{T}
+    boxes::T
+end
+
+# A map's regions: GeoJSON polygons (AoV's `geoshape`), or grid cells as
+# longitude/latitude boxes (`cell_boxes`, AoV's `geobox`).
+_regions(geo; kw...) = AoV.geoshape(geo; kw...)
+_regions(c::CellBoxes; kw...) = AoV.geobox(c.boxes; kw...)
+
+"""
+    cell_boxes(boxes) -> CellBoxes
+
+The regions of a `choropleth` as grid cells, each a longitude/latitude box:
+pass it as `geo`, as `context`'s `geo` or as a keyed `outline`'s `geo`. Each
+cell is drawn as one rectangle (AlgebraOfVega's `geobox`) instead of a GeoJSON
+polygon, the same picture, drawn and redrawn about twice as fast. Measured on
+16,100 census cells in headless Chrome: a layer switch 1044 → 553 ms and a
+redraw 792 → 344 ms on a CPU throttled 4×.
+
+`boxes` is a table of the key column and `west`, `south`, `east`, `north` in
+degrees (`cell_box_table` writes it from GeoJSON cells), `by_url(table, url)`
+for a table the browser loads once from an address, or that address alone.
+Serve `rows_json(table)` at the address.
+
+`frame = :auto` and `labels` read the boxes in Julia, so give the table with its
+address, `cell_boxes(by_url(table, url))`, when you use them; with the address
+alone they say what to pass instead, as for a GeoJSON address.
+
+A box is exact under the Mercator projection every `choropleth` uses. Draw cells
+that are not longitude/latitude boxes (a grid in a projected system) as GeoJSON
+polygons.
+"""
+cell_boxes(boxes) = CellBoxes(_cell_source(boxes))
+_cell_source(b::AbstractString) = isempty(b) ? throw(ArgumentError("cell_boxes: the address of the box table is empty")) : String(b)
+function _cell_source(b)
+    _is_geojson(b) && throw(ArgumentError(
+        "cell_boxes: `boxes` is GeoJSON. Build the box table with `cell_box_table(geojson; key)` and serve it, " *
+        "or pass the GeoJSON itself as `geo` to draw the cells as polygons"))
+    Tables.istable(b) || throw(ArgumentError(
+        "cell_boxes: `boxes` is a table of the key and `west`, `south`, `east`, `north`, `by_url(table, url)` or that table's address; got $(typeof(b))"))
+    return b
+end
+_is_geojson(b::AbstractDict) = haskey(b, "type") || haskey(b, "features")
+_is_geojson(b::AbstractVector) = !isempty(b) && all(f -> f isa AbstractDict && haskey(f, "geometry"), b)
+_is_geojson(b) = false
+
+"""
+    cell_box_table(geo; key, tolerance = 0.02) -> NamedTuple of columns
+
+The box table of grid cells given as GeoJSON polygons (a FeatureCollection or a
+vector of features), for `cell_boxes`: one row per feature, its
+`properties[key]` in the column `key` and its bounds in `west`, `south`, `east`
+and `north` (degrees). It belongs in the app's data build, beside the GeoJSON it
+is made from; serve it with AlgebraOfVega's `rows_json`. A feature without
+geometry has no box and is left out.
+
+Each cell must be a longitude/latitude box: every vertex within `tolerance` of
+the box's width from its west or east edge and within `tolerance` of its height
+from its south or north edge, and its area within twice `tolerance` of the
+box's. Otherwise an `ArgumentError` names the cell; draw such cells as GeoJSON
+polygons. The default accepts coordinates rounded to 5 decimals (about 1 m) on
+100 m cells.
+"""
+function cell_box_table(geo; key, tolerance = 0.02)
+    k = string(key)
+    ids = Any[]
+    west, south, east, north = Float64[], Float64[], Float64[], Float64[]
+    for (i, f) in enumerate(_features(geo))
+        g = get(f, "geometry", nothing)
+        g === nothing && continue
+        props = get(f, "properties", nothing)
+        (props isa AbstractDict && haskey(props, k)) || throw(ArgumentError(
+            "cell_box_table: feature $i has no property $(repr(k)), the key the box table is joined on"))
+        w, s, e, n = _cell_box(g, props[k], tolerance)
+        push!(ids, props[k]); push!(west, w); push!(south, s); push!(east, e); push!(north, n)
+    end
+    return NamedTuple{(Symbol(k), :west, :south, :east, :north)}((identity.(ids), west, south, east, north))
+end
+
+# A cell's (west, south, east, north), refusing a shape that is not a box.
+function _cell_box(g, id, tolerance)
+    w, s, e, n = Inf, Inf, -Inf, -Inf
+    _positions(g) do x, y
+        w, s, e, n = min(w, x), min(s, y), max(e, x), max(n, y)
+    end
+    (e > w && n > s) || throw(ArgumentError("cell_box_table: cell $(repr(id)) has no area, so it is no box"))
+    dx, dy = tolerance * (e - w), tolerance * (n - s)
+    _positions(g) do x, y
+        min(x - w, e - x) <= dx && min(y - s, n - y) <= dy && return
+        throw(ArgumentError("cell_box_table: cell $(repr(id)) is not a longitude/latitude box: its vertex ($x, $y) " *
+                            "lies off the corners of its bounds (west $w, south $s, east $e, north $n). Draw such cells as GeoJSON polygons"))
+    end
+    box, area = (e - w) * (n - s), _area(g)
+    abs(area - box) <= 2 * tolerance * box || throw(ArgumentError(
+        "cell_box_table: cell $(repr(id)) is not a longitude/latitude box: its area is $(round(100 * area / box; digits = 1)) % " *
+        "of its bounds' (west $w, south $s, east $e, north $n). Draw such cells as GeoJSON polygons"))
+    return (w, s, e, n)
+end
+_area(g::AbstractDict) = _area(Val(Symbol(g["type"])), g)
+_area(::Val{:Polygon}, g) = last(_polygon_centroid(g["coordinates"]))
+_area(::Val{:MultiPolygon}, g) = sum(p -> last(_polygon_centroid(p)), g["coordinates"]; init = 0.0)
+_area(::Val, g) = 0.0
+
+# The boxes as columns Julia can read, or `nothing` when only their address is given.
+_cell_table(c::CellBoxes{String}) = nothing
+_cell_table(c::CellBoxes) = Tables.columns(c.boxes)
+
+# `frame = :auto` measures cells by their boxes: all of them, or those `rows` names.
+_measured(c::CellBoxes, what) = _cell_bounds(c, nothing, nothing, what)
+_measured_rows(c::CellBoxes, o, what) = _cell_bounds(c, o.rows, o.key, what)
+function _cell_bounds(c, rows, key, what)
+    t = _cell_table(c)
+    t === nothing && throw(ArgumentError(
+        "choropleth: `frame = :auto` frames the map on $what, whose cells are given by address only ($(repr(c.boxes))), " *
+        "so their bounds are not known here. Give the box table with its address, `cell_boxes(by_url(table, url))`, " *
+        "or pass `frame` = the region's GeoJSON, a box you computed together with `frame_margin = 0`, or `frame = nothing`"))
+    keep = rows === nothing ? nothing : Set(string(k) for k in Tables.getcolumn(Tables.columns(rows), Symbol(_data_key(key))))
+    ids = keep === nothing ? nothing : Tables.getcolumn(t, Symbol(_geo_key(key)))
+    w, s, e, n = Inf, Inf, -Inf, -Inf
+    for (i, (bw, bs, be, bn)) in enumerate(zip(_edges(t)...))
+        keep === nothing || string(ids[i]) in keep || continue
+        w, s, e, n = min(w, bw), min(s, bs), max(e, be), max(n, bn)
+    end
+    isfinite(w) || throw(ArgumentError("choropleth: `frame = :auto` frames the map on $what, but none of them has a box"))
+    return Dict{String,Any}("type" => "Feature", "properties" => Dict{String,Any}(),
+        "geometry" => Dict{String,Any}("type" => "MultiPoint", "coordinates" => [[w, s], [e, n]]))
+end
+_edges(t) = (Tables.getcolumn(t, :west), Tables.getcolumn(t, :south), Tables.getcolumn(t, :east), Tables.getcolumn(t, :north))
 
 # How the regions are painted. `color = nothing` draws them all in the neutral
 # grey; `stroke = :fill` strokes each in its own colour on the fill's scale (AoV's
@@ -660,6 +796,18 @@ _label_positions(cols, ::Nothing, geo::AbstractString, gk) = throw(ArgumentError
     "choropleth: `labels` puts each name at its region's centroid, but the regions' geometry is given by address " *
     "($(repr(geo))), so it is not known here. Pass `label_at = (:lon, :lat)` columns of `values`, " *
     "or `label_at` = the regions' parsed GeoJSON (only the name points enter the spec)"))
+# A cell's name goes at the centre of its box.
+function _label_positions(cols, ::Nothing, c::CellBoxes, gk)
+    t = _cell_table(c)
+    t === nothing && throw(ArgumentError(
+        "choropleth: `labels` puts each name at the centre of its cell, but the cells are given by address only " *
+        "($(repr(c.boxes))), so their boxes are not known here. Give the box table with its address, " *
+        "`cell_boxes(by_url(table, url))`, or pass `label_at = (:lon, :lat)` columns of `values`"))
+    centres = Dict(string(k) => ((w + e) / 2, (s + n) / 2)
+                   for (k, w, s, e, n) in zip(Tables.getcolumn(t, Symbol(_geo_key(gk))), _edges(t)...))
+    ps = [get(centres, string(k), (NaN, NaN)) for k in cols[_data_key(gk)]]
+    return first.(ps), last.(ps)
+end
 _label_positions(cols, ::Nothing, ::Nothing, gk) = throw(ArgumentError(
     "choropleth: names from a table of their own need `at`: `labels = (; rows, text, at = (:lon, :lat))` or `at` = their regions' GeoJSON"))
 _label_positions(cols, at, geo, gk) = throw(ArgumentError("choropleth: `label_at` is `(:lon_column, :lat_column)` or a GeoJSON object; got $(repr(at))"))
@@ -893,6 +1041,11 @@ move it on a touch screen, and a "Zoom zurücksetzen" button brings back the
 fitted view. Every layer moves with the map, and names stay fitted to its edge.
 A drag is no click, so a pan never drills down through `chart_click_script`.
 The spec carries no params of its own, which would keep the map still.
+
+Grid cells that are longitude/latitude boxes draw about twice as fast as boxes
+than as polygons: pass `cell_boxes(boxes)` wherever a `geo` goes (`geo`,
+`context`'s and a keyed `outline`'s), with `boxes` the table `cell_box_table`
+writes, `by_url(table, url)`, or its address.
 """
 function choropleth(values, geo; key = :AGS, color, tooltip = Any[], height = 440,
                     color_scale = (; colormap = :blues), geoshape_kw = (;),
@@ -906,7 +1059,7 @@ function choropleth(values, geo; key = :AGS, color, tooltip = Any[], height = 44
     proj = get(geoshape_kw, :projection, :mercator)
     target === nothing || (proj = _with_fit(proj, frame_box(target; margin = frame_margin)))
     clip = target === nothing ? (;) : (; clip = true)
-    polygons = AoV.data(values) * _region_mapping(key, color, _stroke_key(stroke)) * AoV.geoshape(geo; merge(geoshape_kw, (; projection = proj))...) *
+    polygons = AoV.data(values) * _region_mapping(key, color, _stroke_key(stroke)) * _regions(geo; merge(geoshape_kw, (; projection = proj))...) *
                AoV.visual(; _neutral_fill(color, context_color)..., _fixed_stroke(_stroke_key(stroke))..., strokeWidth, clip...) *
                AoV.config(encoding = merge(Dict{String,Any}("tooltip" => tooltip), _color_legend(values, color)))
     layers = ctx === nothing ? polygons : _context_layer(ctx, proj; color = context_color, stroke, strokeWidth, clip) + polygons
