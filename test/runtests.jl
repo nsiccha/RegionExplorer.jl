@@ -632,6 +632,49 @@ end
     @test_throws ArgumentError choropleth(vals, U; color, labels = (; rows = other, text = :nope, at = (:lon, :lat)))
 end
 
+# Every choropleth pans and zooms (snag choropleth-map-p-14f9e933): AlgebraOfVega
+# gives a map figure its gesture params and moves every layer's projection through
+# their `extent`, unless the figure carries params of its own or a placed
+# projection. So every form RegionExplorer builds must reach AoV without either.
+@testset "Maps pan and zoom" begin
+    lowered(spec) = AlgebraOfVega.JSON.parse(AlgebraOfVega.JSON.json(AlgebraOfVega.to_vegalite(spec)))
+    projections(d, out = Any[]) = (d isa AbstractDict && (haskey(d, "projection") && push!(out, d["projection"]);
+                                                         foreach(k -> projections(get(d, k, nothing), out), ("layer", "spec")));
+                                   d isa AbstractVector && foreach(x -> projections(x, out), d); out)
+    function zooms(spec)
+        vl = lowered(spec)
+        ps = projections(vl)
+        names = [p["name"] for p in get(vl, "params", Any[])]
+        return "aov_zoom" in names && !isempty(ps) &&
+               all(p -> occursin("aov_zoom", get(get(p, "extent", Dict()), "expr", "")), ps)
+    end
+    sq(k, x, y; d = 1.0) = Dict("type" => "Feature", "properties" => Dict("AGS" => k),
+        "geometry" => Dict("type" => "Polygon", "coordinates" => [[[x, y], [x + d, y], [x + d, y + d], [x, y + d], [x, y]]]))
+    units = Dict("type" => "FeatureCollection", "features" => [sq("a", 9.0, 54.0), sq("b", 10.0, 54.0), sq("c", 9.0, 55.0)])
+    level = Dict("type" => "FeatureCollection", "features" => [sq("L1", 9.0, 54.0; d = 2.0), sq("L2", 11.0, 54.0; d = 2.0)])
+    rows = (AGS = ["a", "b", "c"], share = [1.0, 2.0, 3.0], name = ["Nord-West", "B", "C"])
+    color = :share => "Anteil"
+    pts = AlgebraOfVega.data((lon = [9.5], lat = [54.5])) * AlgebraOfVega.mapping(:lon, :lat) *
+          AlgebraOfVega.visual(AlgebraOfVega.Makie.Scatter)
+    near = (; rows = (AGS = ["L2"],), geo = level)
+    framed = choropleth(rows, units; color, context = near, outline = geo_subset(level, Set(["L1"])),
+                        labels = :name, marks = pts)
+    @test zooms(choropleth(rows, units; color))
+    @test zooms(framed)                                                   # 6 layers on one projection
+    @test zooms(framed * AlgebraOfVega.config(link = (; group = "app", key = :AGS)))   # hover-linked to a table
+    @test zooms(choropleth(rows, units; color, outline = geo_subset(units, Set(["a"])), labels = :name))
+    @test zooms(choropleth(rows, units; color = nothing, context = near, marks = pts,
+                           outline = geo_subset(level, Set(["L1"]))))
+    @test zooms(choropleth(rows, units; color, stroke = :fill))
+    @test zooms(choropleth(rows, "geo/units.json"; color, labels = :name, label_at = units,
+                           context = (; rows = (AGS = ["L2"],), geo = "geo/level.json"), frame = geo_subset(level, Set(["L1"]))))
+    @test zooms(choropleth(rows, units; color, labels = (; rows = (AGS = ["L1"], name = ["Land"]), text = :name, at = level,
+                                                         interactive = true, tooltip = Any[Dict("field" => "name")])))
+    # Edge-fitted names read the zoomed projection, so they stay whole at the edge.
+    fitted = last(filter(l -> l["mark"]["type"] == "text", lowered(framed)["layer"]))["mark"]
+    @test occursin("scale('projection'", fitted["dx"]["expr"]) && occursin("width", fitted["dx"]["expr"])
+end
+
 @testset "Layout" begin
     # The current region (last) is no link, so it needs no page address.
     entries = [(; key = "region-de", text = "Deutschland", url = "/region/de", page = "/?region=de"),

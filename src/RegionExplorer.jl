@@ -886,6 +886,13 @@ page and fragment free of it; only rows, the frame box and name points enter
 the spec. What needs coordinates on the server then comes from the app:
 `frame` (a GeoJSON of the region, or a box with `frame_margin = 0`) when
 `context` is drawn, and `label_at` for `labels`.
+
+Every map pans and zooms, at every level (AlgebraOfVega's map pan and zoom):
+the mouse wheel zooms around the pointer, a drag pans, two fingers pinch and
+move it on a touch screen, and a "Zoom zurücksetzen" button brings back the
+fitted view. Every layer moves with the map, and names stay fitted to its edge.
+A drag is no click, so a pan never drills down through `chart_click_script`.
+The spec carries no params of its own, which would keep the map still.
 """
 function choropleth(values, geo; key = :AGS, color, tooltip = Any[], height = 440,
                     color_scale = (; colormap = :blues), geoshape_kw = (;),

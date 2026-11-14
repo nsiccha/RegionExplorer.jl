@@ -11,6 +11,26 @@ floor, for example `[compat] RegionExplorer = "0.1.1"`, so an environment that
 pins an older RegionExplorer commit is refused when it resolves instead of
 failing at run time.
 
+## 0.1.18
+
+- Every `choropleth` map pans and zooms, at every level and with no keyword:
+  the mouse wheel zooms around the pointer, a left drag pans, two fingers
+  pinch and move the map on a touch screen, and a "Zoom zurücksetzen" button
+  over the map's top-left corner, shown while it is zoomed or moved, brings
+  back the fitted view. This is AlgebraOfVega's map pan and zoom (0.2.35).
+  Every layer moves with the map: the coloured regions, the grey `context`,
+  the `outline`, the names and the `marks`. A framed map stays cut at its
+  frame, and its names stay whole at the edge as the map moves. The zoom
+  survives a divider drag, and a level swapped in by a zoom link starts at
+  its fitted view.
+- A drag is no click (AlgebraOfVega 0.2.36): a pan that starts on a region
+  no longer drills down through `chart_click_script`. A still click, a tap
+  and a long press act as before. So the compat floor is
+  `AlgebraOfVega = "0.2.36"`. With 0.2.35 alone, a map that pans would drill
+  down on most drags that start on a large region.
+- With the pointer over a map, the wheel zooms the map and no longer scrolls
+  the page.
+
 ## 0.1.17
 
 - Region names on a `choropleth` map let hover, clicks and taps through to the
