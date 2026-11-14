@@ -11,6 +11,28 @@ floor, for example `[compat] RegionExplorer = "0.1.1"`, so an environment that
 pins an older RegionExplorer commit is refused when it resolves instead of
 failing at run time.
 
+## 0.1.19
+
+- `choropleth` draws grid cells that are longitude/latitude boxes as one
+  rectangle each instead of a GeoJSON polygon: pass `cell_boxes(boxes)` as
+  `geo`, as `context`'s `geo` or as a keyed `outline`'s `geo`. The picture is
+  the same and draws about twice as fast. On Bewerbungen's map of 16,107 census
+  cells in headless Chrome (CPU throttled 4×, medians of 5), switching layers
+  took 772 instead of 1253 ms and a redraw (resize, zoom step) 538 instead of
+  1007 ms. Tooltips, the hover link, clicks, pan and zoom, `stroke = :fill`,
+  framing and names work as for polygons.
+- `boxes` is a table of the key column and `west`, `south`, `east`, `north`
+  in degrees, `by_url(table, url)`, or that table's address. `frame = :auto`
+  and `labels = :name` read the boxes in Julia, so with an address alone they
+  ask for `by_url(table, url)` or what to pass instead, as for a GeoJSON
+  address.
+- `cell_box_table(geo; key, tolerance = 0.02)` writes that table from GeoJSON
+  cells, in the app's data build. A cell that is not a longitude/latitude box
+  (a rotated or projected grid square, a triangle, an L) is an
+  `ArgumentError` naming it; draw such cells as polygons.
+- This uses AlgebraOfVega 0.2.37's `geobox`, so the compat floor is
+  `AlgebraOfVega = "0.2.37"`.
+
 ## 0.1.18
 
 - Every `choropleth` map pans and zooms, at every level and with no keyword:

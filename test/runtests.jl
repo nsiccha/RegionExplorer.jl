@@ -670,9 +670,105 @@ end
                            context = (; rows = (AGS = ["L2"],), geo = "geo/level.json"), frame = geo_subset(level, Set(["L1"]))))
     @test zooms(choropleth(rows, units; color, labels = (; rows = (AGS = ["L1"], name = ["Land"]), text = :name, at = level,
                                                          interactive = true, tooltip = Any[Dict("field" => "name")])))
+    # Grid cells as boxes (`cell_boxes`) pan and zoom like polygons, beside polygon context and outline.
+    boxes = cell_box_table(units; key = :AGS)
+    @test zooms(choropleth(rows, cell_boxes(AlgebraOfVega.by_url(boxes, "geo/boxes.json")); color, stroke = :fill,
+                           context = near, outline = geo_subset(level, Set(["L1"])), labels = :name, marks = pts))
     # Edge-fitted names read the zoomed projection, so they stay whole at the edge.
     fitted = last(filter(l -> l["mark"]["type"] == "text", lowered(framed)["layer"]))["mark"]
     @test occursin("scale('projection'", fitted["dx"]["expr"]) && occursin("width", fitted["dx"]["expr"])
+end
+
+@testset "Grid cells as boxes" begin
+    lowered(spec) = AlgebraOfVega.JSON.parse(AlgebraOfVega.JSON.json(AlgebraOfVega.to_vegalite(spec)))
+    flat(c) = Float64[x for p in c for x in p]
+    message(f) = try f(); "no error" catch e; e isa ArgumentError ? e.msg : "not an ArgumentError: $e" end
+    ring(x0, y0, x1, y1) = [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]
+    poly(rings...) = Dict{String,Any}("type" => "Polygon", "coordinates" => Any[rings...])
+    feat(k, g) = Dict{String,Any}("type" => "Feature", "properties" => Dict{String,Any}("gid" => k), "geometry" => g)
+    fc(fs...) = Dict{String,Any}("type" => "FeatureCollection", "features" => Any[fs...])
+    # Three 100 m cells near Kiel, one clockwise and one a MultiPolygon, coordinates rounded to 5 decimals.
+    cells = fc(feat("a", poly(ring(10.0, 54.0, 10.00154, 54.0009))),
+               feat("b", poly(reverse(ring(10.00154, 54.0, 10.00307, 54.0009)))),
+               feat("c", Dict{String,Any}("type" => "MultiPolygon", "coordinates" => [[ring(10.0, 54.0009, 10.00153, 54.00180)]])),
+               Dict{String,Any}("type" => "Feature", "properties" => Dict{String,Any}("gid" => "x"), "geometry" => nothing))
+
+    # The box table: the key, then each cell's bounds; a feature without geometry has no box.
+    t = cell_box_table(cells; key = :gid)
+    @test keys(t) == (:gid, :west, :south, :east, :north)
+    @test t.gid == ["a", "b", "c"] && eltype(t.gid) == String
+    @test t.west == [10.0, 10.00154, 10.0] && t.east == [10.00154, 10.00307, 10.00153]
+    @test t.south == [54.0, 54.0, 54.0009] && t.north == [54.0009, 54.0009, 54.0018]
+    @test cell_box_table(cells["features"]; key = "gid") == t
+    # A vertex rounded off its box by 1e-5 degrees (about 1 m) is still a box.
+    nudged = fc(feat(7, poly([[10.0, 54.0], [10.00154, 54.00001], [10.00154, 54.0009], [10.00001, 54.0009], [10.0, 54.0]])))
+    @test cell_box_table(nudged; key = :gid).gid == [7]
+    # What is no box: a rotated square, a triangle on three corners, an L, no area, no key.
+    rotated = fc(feat("r", poly([[10.0005, 54.0], [10.0015, 54.0003], [10.001, 54.0009], [10.0, 54.0006], [10.0005, 54.0]])))
+    triangle = fc(feat("t", poly([[10.0, 54.0], [10.001, 54.0], [10.001, 54.001], [10.0, 54.0]])))
+    ell = fc(feat("l", poly([[10.0, 54.0], [10.002, 54.0], [10.002, 54.001], [10.001, 54.001], [10.001, 54.002], [10.0, 54.002], [10.0, 54.0]])))
+    flat_cell = fc(feat("f", poly(ring(10.0, 54.0, 10.001, 54.0))))
+    @test occursin("\"r\" is not a longitude/latitude box", message(() -> cell_box_table(rotated; key = :gid)))
+    @test occursin("its area is 50.0 %", message(() -> cell_box_table(triangle; key = :gid)))
+    @test occursin("\"l\" is not a longitude/latitude box", message(() -> cell_box_table(ell; key = :gid)))
+    @test occursin("no area", message(() -> cell_box_table(flat_cell; key = :gid)))
+    @test occursin("no property \"AGS\"", message(() -> cell_box_table(cells; key = :AGS)))
+
+    # `cell_boxes` takes a table, `by_url(table, url)` or an address, never GeoJSON.
+    B = "/geo/boxen"
+    @test occursin("cell_box_table", message(() -> cell_boxes(cells)))
+    @test occursin("cell_box_table", message(() -> cell_boxes(cells["features"])))
+    @test occursin("empty", message(() -> cell_boxes("")))
+    @test occursin("Int64", message(() -> cell_boxes(3)))
+
+    # A field of cells among grey context cells, every cell a rect looked up by key from its box table.
+    vals = (gid = ["a", "b"], wert = [10.0, 20.0], name = ["Nord-Ost", "Süd"])
+    color = :wert => "Lärm (%)"
+    source(l) = only(tr for tr in l["transform"] if haskey(tr, "lookup"))
+    vl = lowered(choropleth(vals, cell_boxes(AlgebraOfVega.by_url(t, B)); key = :gid, color, stroke = :fill, strokeWidth = 0.4,
+                            context = (; rows = (; gid = ["c"]), geo = cell_boxes(B)),
+                            tooltip = Any[Dict("field" => "name", "title" => "Zelle")]))
+    ctx, field = vl["layer"]
+    @test ctx["mark"]["type"] == field["mark"]["type"] == "rect"
+    for l in (ctx, field)
+        @test all(ch -> haskey(l["encoding"], ch), ("longitude", "latitude", "longitude2", "latitude2"))
+        @test source(l)["from"]["data"]["url"] == B && source(l)["from"]["key"] == "gid" && source(l)["lookup"] == "gid"
+        @test source(l)["from"]["fields"] == ["west", "south", "east", "north"]
+        @test l["mark"]["clip"] === true
+    end
+    @test !occursin("coordinates\":[[[", AlgebraOfVega.JSON.json(vl))  # no polygon enters the spec
+    # The seam stroke shares the fill's scale; the context cells have none and keep their grey.
+    @test field["encoding"]["stroke"]["field"] == field["encoding"]["color"]["field"] == "wert"
+    @test field["mark"]["strokeWidth"] == 0.4
+    @test ctx["mark"]["fill"] == RegionExplorer._CONTEXT_GREY && ctx["mark"]["stroke"] === nothing
+    @test field["encoding"]["color"]["legend"]["labelExpr"] == RegionExplorer._COMPACT_LEGEND_LABELS
+    @test any(e -> get(e, "field", "") == "name", field["encoding"]["tooltip"])
+    @test ctx["data"]["values"] == [Dict("gid" => "c")] && length(field["data"]["values"]) == 2
+    # `frame = :auto` frames on the coloured cells' boxes, from the table Julia holds: all of them, as for GeoJSON.
+    box = frame_box(Dict{String,Any}("type" => "MultiPoint", "coordinates" => [[10.0, 54.0], [10.00307, 54.0018]]))
+    @test all(l -> flat(l["projection"]["fit"]["geometry"]["coordinates"]) ≈ flat(box["geometry"]["coordinates"]), vl["layer"])
+    # A keyed outline of cells frames on the outlined cells alone, and is a rect without fill.
+    out = lowered(choropleth(vals, cell_boxes(t); key = :gid, color, context = (; rows = (; gid = ["c"]), geo = cell_boxes(t)),
+                             outline = (; rows = (; gid = ["b"]), geo = cell_boxes(t))))
+    @test out["layer"][3]["mark"]["type"] == "rect" && out["layer"][3]["mark"]["fill"] === nothing
+    @test haskey(source(out["layer"][3])["from"]["data"], "values")   # an inline table travels in the spec
+    only_b = frame_box(Dict{String,Any}("type" => "MultiPoint", "coordinates" => [[10.00154, 54.0], [10.00307, 54.0009]]))
+    @test flat(out["layer"][1]["projection"]["fit"]["geometry"]["coordinates"]) ≈ flat(only_b["geometry"]["coordinates"])
+    # The context's join key may be spelled `data_column => box_column`.
+    pair = lowered(choropleth(vals, cell_boxes(B); key = :gid, color, frame = nothing,
+                              context = (; rows = (; zelle = ["c"]), geo = cell_boxes(B), key = :zelle => :gid)))
+    @test source(pair["layer"][1])["lookup"] == "zelle" && source(pair["layer"][1])["from"]["key"] == "gid"
+    # Names at the centres of their cells.
+    named = lowered(choropleth(vals, cell_boxes(t); key = :gid, color, labels = :name))
+    lab = Dict(r["gid"] => r for r in named["layer"][end]["data"]["values"])
+    @test lab["a"]["label_lon"] ≈ 10.00077 && lab["a"]["label_lat"] ≈ 54.00045 && lab["b"]["label_lon"] ≈ 10.002305
+    # Boxes given by address alone: what needs them in Julia says what to pass.
+    @test occursin("by_url", message(() -> choropleth(vals, cell_boxes(B); key = :gid, color, context = ((; gid = ["c"]), cell_boxes(B)))))
+    @test occursin("label_at", message(() -> choropleth(vals, cell_boxes(B); key = :gid, color, labels = :name)))
+    @test lowered(choropleth(vals, cell_boxes(B); key = :gid, color, labels = :name, label_at = cells))["layer"][end]["mark"]["type"] == "text"
+    # A plain GeoJSON choropleth is unchanged: polygons, no rect.
+    plain = lowered(choropleth(vals, cells; key = :gid, color))
+    @test plain["mark"] == "geoshape" || plain["mark"]["type"] == "geoshape"
 end
 
 @testset "Layout" begin
