@@ -11,6 +11,37 @@ floor, for example `[compat] RegionExplorer = "0.1.1"`, so an environment that
 pins an older RegionExplorer commit is refused when it resolves instead of
 failing at run time.
 
+## 0.1.20
+
+- An explorer can be English. Every word and number format RegionExplorer
+  writes itself follows the page's language, the `__lang__` the route's mount
+  chain declares (`__lang__ = "en"` in the app's `@htmx` struct). A page that
+  declares none stays German, so German apps are unchanged without an edit.
+  That covers:
+  - the layout's modes ("Show:", "Map only", "Map and view", "View only") and
+    the divider's spoken name and value ("Width of map and view", `Map 42%`);
+  - the colour legend's compact numbers ("500K", "1.5M", "2.3B") and the
+    numbers and dates of `choropleth`, `ranking` and `funnel` (d3's en-US
+    locale, Vega's own US date formats; new `ENGLISH` beside `GERMAN` for an
+    app's own charts);
+  - `captioned`'s controls, a zoomed map's "Reset zoom" button included
+    (AlgebraOfVega's `plot_texts(:en)`);
+  - `explorer_table`'s texts (HTMXObjects' `table_texts(:en)`);
+  - a funnel's series ("observed", "estimate"), limit lines ("lower 95% limit")
+    and pooled line ("Overall");
+  - `touch_hint()` (new: "On a touch screen: tap to show, long-press to
+    click."; `TOUCH_HINT` stays the German sentence);
+  - `risk_level` / `risk_inline` / `risk_badge` ("medium (45%)"),
+    `simulated_badge` and `kpi_tile`'s badge ("simulated data");
+  - `explorer_page`'s toasts (`error_texts`), which now follow its `lang`.
+- Each of these functions takes `lang` (`:de`, `:en`, or a BCP 47 tag such as
+  `"en-GB"`), which defaults to the page's language. Pass it where no route
+  declares one, such as a constant built at load time. A tag of another
+  language gives English, as HTMXObjects' own texts do; a symbol other than
+  `:de` or `:en` is an `ArgumentError`.
+- A static bundle carries the language of the routes it is exported from.
+- The `de_*` helpers are unchanged and stay German.
+
 ## 0.1.19
 
 - `choropleth` draws grid cells that are longitude/latitude boxes as one

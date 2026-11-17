@@ -274,13 +274,13 @@ end
     @test vl["config"]["legend"]["labelOverlap"] == "greedy" && vl["config"]["legend"]["labelSeparation"] == 8
     @test any(t -> get(t, "field", "") == "district", vl["encoding"]["tooltip"])
     # A numeric colour's legend writes compact German numbers ("500 Tsd.", "1,5 Mio."); a category keeps its own labels.
-    @test vl["encoding"]["color"]["legend"]["labelExpr"] == RegionExplorer._COMPACT_LEGEND_LABELS
+    @test vl["encoding"]["color"]["legend"]["labelExpr"] == RegionExplorer._compact_legend_labels(:de)
     # Its end labels are moved inside the gradient, so the chart's edge cuts none:
     # `−3,35` on a tick just inside the start would read `3,35` (snag choropleth-legen-2e390d89).
     @test vl["encoding"]["color"]["legend"]["encoding"]["labels"]["dx"] ==
           Dict("value" => Dict("expr" => AlgebraOfVega._GRADIENT_LABEL_DX))
     neg = AlgebraOfVega.to_vegalite(choropleth((AGS = ["01001", "01002"], lf = [-3.3502, -3.15]), geo; color = :lf => "log"))
-    @test neg["encoding"]["color"]["legend"]["labelExpr"] == RegionExplorer._COMPACT_LEGEND_LABELS
+    @test neg["encoding"]["color"]["legend"]["labelExpr"] == RegionExplorer._compact_legend_labels(:de)
     @test haskey(neg["encoding"]["color"]["legend"]["encoding"]["labels"], "dx")
     for (label, color_scale) in ((:region => "Region", (; palette = ["#1b9e77", "#d95f02"])),
                                  (:flag => "Flagge", (; colormap = :blues)))
@@ -741,7 +741,7 @@ end
     @test field["encoding"]["stroke"]["field"] == field["encoding"]["color"]["field"] == "wert"
     @test field["mark"]["strokeWidth"] == 0.4
     @test ctx["mark"]["fill"] == RegionExplorer._CONTEXT_GREY && ctx["mark"]["stroke"] === nothing
-    @test field["encoding"]["color"]["legend"]["labelExpr"] == RegionExplorer._COMPACT_LEGEND_LABELS
+    @test field["encoding"]["color"]["legend"]["labelExpr"] == RegionExplorer._compact_legend_labels(:de)
     @test any(e -> get(e, "field", "") == "name", field["encoding"]["tooltip"])
     @test ctx["data"]["values"] == [Dict("gid" => "c")] && length(field["data"]["values"]) == 2
     # `frame = :auto` frames on the coloured cells' boxes, from the table Julia holds: all of them, as for GeoJSON.
@@ -1052,6 +1052,125 @@ end
     @test any(get(r, "funnel_line", nothing) == "90-%-Grenze oben" for r in allrows(plain))
     @test_throws ArgumentError funnel(merge(units, (kinder = [20.0, 0.0, 140.0, 10.0],)); kw...)
     @test_throws ArgumentError funnel(units; kw..., series = ("nur eine",))
+end
+
+# An explorer on an English page (Portfolio's caesium article, todo 0lq2ode): every
+# word and number format RegionExplorer writes follows the page's `__lang__`, and
+# a page that declares none stays German.
+const LANG_GEO = Dict{String,Any}("type" => "FeatureCollection", "features" => Any[
+    Dict("type" => "Feature", "properties" => Dict("AGS" => "01"),
+         "geometry" => Dict("type" => "Polygon", "coordinates" => [[[0, 0], [1, 0], [1, 1], [0, 0]]]))])
+const LANG_ROWS = [(; AGS = "01", name = "Nord", n = 1.5e6, p = 0.45)]
+
+# One explorer block as an app's route writes it, passing no language anywhere.
+function lang_probe()
+    spec = choropleth(LANG_ROWS, LANG_GEO; color = :n => "Cs-137",
+                      tooltip = Any[Dict("field" => "name", "title" => "Region")])
+    map = captioned(spec, "lang-map"; title = "Map", short = "A click zooms in. " * touch_hint(), long = (h.p("L"),))
+    view = h.div(explorer_table(LANG_ROWS; columns = [Column("Region"; cell = r -> r.name)], key = r -> r.AGS,
+                                id = "lang-table", detail_url = r -> "/d/" * r.AGS),
+                 kpi_row(kpi_tile("Sites", "12", "measured"; simulated = true)), risk_inline(0.45),
+                 funnel([(; e = 100.0, r = 0.03)]; exposure = :e, rate = :r, label = :e, xlabel = "x", ylabel = "y"),
+                 ranking((name = ["Nord"], n = [1.5]); label = :name, value = :n, xlabel = "n", ylabel = "region"))
+    return h.div(explorer_assets()..., explorer_layout(region_body(map, view); id = "lang-r"))
+end
+
+@htmx struct LangProbeEnglish
+    __lang__ = "en-GB"
+    @get index() = lang_probe()
+end
+
+@htmx struct LangProbe
+    @get index() = lang_probe()
+    @include en = LangProbeEnglish()
+end
+
+@testset "English pages" begin
+    # The language: a symbol names German or English; a page's BCP 47 tag is
+    # German for "de" and its regions, else English, as HTMXObjects' own texts.
+    @test RegionExplorer._lang(:de) === :de && RegionExplorer._lang(:en) === :en
+    @test RegionExplorer._lang("de-CH") === :de && RegionExplorer._lang("en-GB") === :en
+    @test RegionExplorer._lang("fr") === :en
+    @test_throws ArgumentError RegionExplorer._lang(:fr)
+    @test_throws ArgumentError explorer_layout(h.p("x"); id = "r", lang = :fr)
+    @test RegionExplorer._page_lang() == "de"     # outside a route: German, as before
+
+    # German stays byte-for-byte what it was.
+    @test RegionExplorer._compact_legend_labels(:de) == "isNumber(datum.value) && datum.label !== '' && " *
+        "abs(datum.value) >= 9999.5 ? (abs(datum.value) >= 999950000 ? format(datum.value / 1e9, ',.4~r') + ' Mrd.' : " *
+        "abs(datum.value) >= 999950 ? format(datum.value / 1e6, ',.4~r') + ' Mio.' : " *
+        "format(datum.value / 1e3, ',.4~r') + ' Tsd.') : datum.label"
+    @test TOUCH_HINT == touch_hint() == touch_hint(:de) == "Auf dem Touchscreen: Tippen zeigt, langes Drücken klickt."
+    @test html(region_body(h.p("m"), h.p("v"))) == html(region_body(h.p("m"), h.p("v"); lang = :de))
+
+    # English, call by call.
+    @test touch_hint(:en) == touch_hint("en-US") == "On a touch screen: tap to show, long-press to click."
+    @test RegionExplorer._compact_legend_labels(:en) == "isNumber(datum.value) && datum.label !== '' && " *
+        "abs(datum.value) >= 9999.5 ? (abs(datum.value) >= 999950000 ? format(datum.value / 1e9, ',.4~r') + 'B' : " *
+        "abs(datum.value) >= 999950 ? format(datum.value / 1e6, ',.4~r') + 'M' : " *
+        "format(datum.value / 1e3, ',.4~r') + 'K') : datum.label"
+    vl = AlgebraOfVega.to_vegalite(choropleth(LANG_ROWS, LANG_GEO; color = :n => "Cs-137", lang = :en))
+    pts = AlgebraOfVega.data((x = [1.0], y = [2.0])) * AlgebraOfVega.mapping(:x, :y) *
+          AlgebraOfVega.visual(AlgebraOfVega.Makie.Scatter)
+    @test vl["config"]["locale"] == AlgebraOfVega.to_vegalite(pts * AlgebraOfVega.locale_config(:en))["config"]["locale"]
+    @test AlgebraOfVega.to_vegalite(pts * ENGLISH)["config"]["locale"] == vl["config"]["locale"]
+    @test vl["config"]["locale"]["number"]["decimal"] == "." && vl["config"]["axisX"]["labelAngle"] == 0
+    @test !haskey(vl["config"], "timeFormat")     # Vega's own US date formats
+    @test vl["encoding"]["color"]["legend"]["labelExpr"] == RegionExplorer._compact_legend_labels(:en)
+    rk = AlgebraOfVega.to_vegalite(ranking((name = ["A"], n = [1.5]); label = :name, value = :n,
+                                           xlabel = "n", ylabel = "region", lang = :en))
+    @test rk["config"]["locale"]["number"]["decimal"] == "."
+    layout = html(explorer_layout(region_body(h.p("m"), h.p("v"); lang = :en); id = "r", lang = :en))
+    @test occursin("<small>Show:</small>", layout)
+    @test occursin(">Map only<", layout) && occursin(">Map and view<", layout) && occursin(">View only<", layout)
+    divider = match(r"<div [^>]*role=\"separator\"[^>]*>", layout).match
+    @test occursin("aria-label=\"Width of map and view\"", divider) && occursin("aria-valuetext=\"Map 42%\"", divider)
+    # The script keeps the spoken value current by its number, in either language.
+    @test occursin(".replace(/[0-9]+/, pct)", html(h.div(explorer_assets()...)))
+    @test html(explorer_table(LANG_ROWS; columns = [Column("Region"; cell = r -> r.name)], key = r -> r.AGS,
+                              id = "t", detail_url = r -> "/d", lang = :en)) ==
+          html(explorer_table(LANG_ROWS; columns = [Column("Region"; cell = r -> r.name)], key = r -> r.AGS,
+                              id = "t", detail_url = r -> "/d", texts = table_texts(:en)))
+    @test risk_level(0.7; lang = :en) == "high" && risk_level(0.4; lang = :en) == "medium" &&
+          risk_level(0.1; lang = :en) == "low"
+    @test occursin(">medium (45%)<", html(risk_inline(0.45; lang = :en)))
+    @test occursin("<small>75%</small>", html(risk_badge(0.75; lang = :en))) &&
+          occursin(">high<", html(risk_badge(0.75; lang = :en)))
+    @test occursin(">mittel (45 %)<", html(risk_inline(0.45)))
+    @test occursin(">simulated data<", html(simulated_badge(; lang = :en)))
+    @test occursin(">simulated data<", html(kpi_tile("Sites", "12"; simulated = true, lang = :en)))
+    @test occursin(">eigene<", html(simulated_badge("eigene"; lang = :en)))
+    en_page = html(explorer_page(h.p("x"); title = "T", lang = "en"))
+    @test occursin("<html lang=\"en\"", en_page) && !occursin("Anfrage fehlgeschlagen", en_page)
+    # A funnel's own words: its series, its limit lines with the level in English digits, the pooled line.
+    fv = AlgebraOfVega.to_vegalite(funnel((u = ["A", "B"], e = [20.0, 140.0], r = [0.08, 0.035], s = [0.05, missing]);
+                                          exposure = :e, rate = :r, estimate = :s, label = :u, xlabel = "x", ylabel = "y",
+                                          lang = :en))
+    names = Set(r["funnel_line"] for r in vcat(fv["data"]["values"], [l["data"]["values"] for l in fv["layer"]
+                                                                       if haskey(l, "data")]...) if haskey(r, "funnel_line"))
+    @test names == Set(["lower 95% limit", "upper 95% limit", "lower 99.8% limit", "upper 99.8% limit", "Overall"])
+    @test fv["layer"][5]["encoding"]["color"]["scale"]["domain"] == ["observed", "estimate"]
+    @test fv["layer"][1]["encoding"]["tooltip"][1]["title"] == "Line"
+    @test fv["config"]["locale"]["number"]["decimal"] == "."
+
+    # One setting for the whole page: the route's `__lang__`. Nothing in the
+    # English answer is German; the same route without a declaration is German.
+    route!(LangProbe())
+    german = String(dispatch(:GET, "/").body)
+    english = String(dispatch(:GET, "/en").body)
+    for word in ("Anzeige:", "Nur Karte", "Karte und Ansicht", "Breite von Karte", "Karte 42 %", "Tsd.", "Mio.",
+                 "Zoom zurücksetzen", "Auf dem Touchscreen", "Daten anzeigen", "simulierte Daten", "mittel (45 %)",
+                 "Suche", "Gesamt", "-%-Grenze", "beobachtet", "Linie")
+        @test (word, occursin(word, german)) == (word, true)
+        @test (word, occursin(word, english)) == (word, false)
+    end
+    @test occursin("Map only", english) && occursin("Map 42%", english) && occursin("long-press to click", english)
+    @test occursin("simulated data", english) && occursin("medium (45%)", english) && occursin("Overall", english)
+    @test occursin(RegionExplorer._compact_legend_labels(:en), english)
+    @test occursin("\"decimal\":\".\"", english) && !occursin("\"decimal\":\",\"", english)
+    # A static bundle is written through the same dispatch, so it carries the same words.
+    static = String(dispatch(:GET, "/en"; static = StaticExport(; runtime = :inline)).body)
+    @test occursin("Map only", static) && occursin("long-press to click", static) && !occursin("Nur Karte", static)
 end
 
 include("changelog.jl")
