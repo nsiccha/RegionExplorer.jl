@@ -118,7 +118,7 @@ The neighbours are a translucent grey and `outline_color = :ink` draws the
 border in the page's text colour, so the map reads on light and dark pages. A
 numeric colour legend writes compact German numbers ("500 Tsd.", "1,5 Mio.").
 On a touch screen a tap shows a tooltip and a long press clicks; `TOUCH_HINT`
-says so in German for the caption.
+says so in German for the caption, `touch_hint()` in the page's language.
 
 ### A field, or stations over neutral regions
 
@@ -243,8 +243,8 @@ first the default.
 `explorer_page` is HTMXObjects' `pico_page` with RegionExplorer's head and
 German defaults: the header's home link, the main navigation with the entry of
 the page being read marked `aria-current="page"`, a skip link and a footer;
-`<html lang="de">` unless the route declares a `__lang__`; German toasts
-(`error_texts(:de)`). The head brings `explorer_assets()` and AlgebraOfVega's
+`<html lang="de">` unless the route declares a `__lang__`; toasts in that
+language (`error_texts(:de)`, English for any other). The head brings `explorer_assets()` and AlgebraOfVega's
 `vega_head(; vega...)` itself:
 
 ```julia
@@ -254,6 +254,18 @@ explorer_page(content; title = "Arbeitsplatzatlas", base, assets,
 ```
 
 Every keyword it does not name goes to `pico_page`.
+
+### An English page
+
+Every word and number format RegionExplorer writes itself follows the page's
+language: the layout's modes and the divider's spoken value, the colour
+legend's units ("1.5M"), chart numbers and dates (`ENGLISH` beside `GERMAN`),
+`captioned`'s controls and a zoomed map's "Reset zoom", the table's texts, a
+funnel's lines, `touch_hint()`, the risk and simulated-data marks. Declare it
+once on the app, `__lang__ = "en"` in its `@htmx` struct, and every route under
+it, its static export included, is English. A page that declares nothing, or
+`"de"`, stays German. Outside a route (a constant built at load time) pass
+`lang = :en` to the call. The `de_*` helpers are German by name and stay so.
 
 ## Tests
 

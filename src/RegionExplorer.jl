@@ -1,7 +1,7 @@
 module RegionExplorer
 
 # The reusable core of a "region map + drill-down table" dashboard: German
-# formatting, captioned charts, choropleth maps that zoom in place, one
+# formatting (its own words German or English, as the page declares), captioned charts, choropleth maps that zoom in place, one
 # regroupable master/detail table driven by column definitions, chart clicks
 # that update the table instead of scrolling, and a Pico page shell. An app
 # supplies data, columns and explanations.
@@ -15,14 +15,60 @@ import Tables
 
 export missingish, de_number, de_int, de_percent, de_signed_percent,
     de_compact, de_compact_interval, de_compact_estimate, estimate_lines, url_base, assets_prefix, risk_level, risk_inline, risk_badge, numcell,
-    simulated_badge, GERMAN, POINTER, captioned, merge_features_by_key,
+    simulated_badge, GERMAN, ENGLISH, POINTER, captioned, merge_features_by_key,
     geo_subset, frame_box, frame_neighbours, cell_boxes, cell_box_table, choropleth, ranking, funnel, funnel_limits, Column, explorer_table, zoom_links, zoom_link, switch_pills, breadcrumb,
-    chart_click_script, TOUCH_HINT, explorer_layout, region_body, explorer_assets,
+    chart_click_script, TOUCH_HINT, touch_hint, explorer_layout, region_body, explorer_assets,
     glossary, kpi_tile, kpi_row, explorer_page
 
 # --- Missing values ---------------------------------------------------------
 
 missingish(x) = ismissing(x) || x === nothing || (x isa AbstractFloat && !isfinite(x))
+
+# --- The page's language --------------------------------------------------------
+
+# Every word and number format RegionExplorer writes itself (the layout's words,
+# the divider's spoken value, the legend's units, the touch hint, a funnel's
+# lines, the caption's controls, the table's texts) is German or English. Each
+# function that writes some takes `lang`, which defaults to the page's language:
+# the `__lang__` the route's mount chain declares (`HTMXObjects.page_lang()`),
+# German when it declares none. The `de_*` helpers stay German whatever the page.
+_page_lang() = something(HTMXObjects.page_lang(), "de")
+
+# `:de` or `:en` for `lang`: a symbol names one of the two; a BCP 47 tag (the
+# page's) is German for "de" and its regions ("de-CH"), else English, as
+# HTMXObjects' own texts fall back to English for a language they lack.
+function _lang(lang::Symbol)
+    lang in (:de, :en) || throw(ArgumentError("RegionExplorer writes German (`lang = :de`) or English " *
+                                              "(`lang = :en`); got `lang = $(repr(lang))`"))
+    return lang
+end
+_lang(lang::AbstractString) = lowercase(first(split(lang, '-'))) == "de" ? :de : :en
+
+# `{name}` in a text, filled in.
+_fill(text, subs...) = replace(text, ("{" * string(k) * "}" => string(v) for (k, v) in subs)...)
+
+const _TEXTS = (
+    de = (; display = "Anzeige:", modes = ("Nur Karte", "Karte und Ansicht", "Nur Ansicht"),
+          divider = "Breite von Karte und Ansicht", divider_value = "Karte {pct} %",
+          touch_hint = "Auf dem Touchscreen: Tippen zeigt, langes Drücken klickt.",
+          simulated = "simulierte Daten", risk = ("hoch", "mittel", "niedrig"),
+          compact_units = (" Tsd.", " Mio.", " Mrd."),
+          funnel_series = ("beobachtet", "Schätzung"), funnel_line = "Linie", funnel_pooled = "Gesamt",
+          funnel_limits = ("{level}-%-Grenze unten", "{level}-%-Grenze oben")),
+    en = (; display = "Show:", modes = ("Map only", "Map and view", "View only"),
+          divider = "Width of map and view", divider_value = "Map {pct}%",
+          touch_hint = "On a touch screen: tap to show, long-press to click.",
+          simulated = "simulated data", risk = ("high", "medium", "low"),
+          compact_units = ("K", "M", "B"),
+          funnel_series = ("observed", "estimate"), funnel_line = "Line", funnel_pooled = "Overall",
+          funnel_limits = ("lower {level}% limit", "upper {level}% limit")))
+_texts(lang) = _TEXTS[_lang(lang)]
+
+# English digits for RegionExplorer's own few numbers (a risk's percentage, a
+# funnel limit's level): `de_number`'s with the separators swapped, 1,234.5.
+_en_number(x; digits = 1) = map(c -> c == '.' ? ',' : c == ',' ? '.' : c, de_number(x; digits))
+_percent(x, lang) = _lang(lang) === :de ? de_percent(x) :
+    missingish(x) ? "–" : _en_number(100 * Float64(x); digits = 0) * "%"
 
 # --- German number formatting ----------------------------------------------
 
@@ -219,18 +265,25 @@ end
 
 # --- Risk helpers -------------------------------------------------------------
 
-function risk_level(p; high = 0.6, mid = 0.3, labels = ("hoch", "mittel", "niedrig"))
+"""
+    risk_level(p; high = 0.6, mid = 0.3, lang = <the page's>, labels)
+
+The risk class of probability `p`: `labels` (in `lang`, "hoch", "mittel",
+"niedrig" or "high", "medium", "low") from `high` and `mid` on.
+`risk_inline` and `risk_badge` write it with `p` as a percentage in `lang`.
+"""
+function risk_level(p; high = 0.6, mid = 0.3, lang = _page_lang(), labels = _texts(lang).risk)
     missingish(p) && return missing
     return p >= high ? labels[1] : p >= mid ? labels[2] : labels[3]
 end
 
-risk_inline(p; class = "region-explorer-risk", kwargs...) = missingish(p) ? h.span("–") :
-    h.span(risk_level(p; kwargs...) * " (" * de_percent(p) * ")"; class,
-           data_risk = risk_level(p; kwargs...))
+risk_inline(p; class = "region-explorer-risk", lang = _page_lang(), kwargs...) = missingish(p) ? h.span("–") :
+    h.span(risk_level(p; lang, kwargs...) * " (" * _percent(p, lang) * ")"; class,
+           data_risk = risk_level(p; lang, kwargs...))
 
-risk_badge(p; class = "region-explorer-risk", kwargs...) = missingish(p) ? h.span("–") :
-    h.span(risk_level(p; kwargs...), h.br(), h.small(de_percent(p)); class,
-           data_risk = risk_level(p; kwargs...))
+risk_badge(p; class = "region-explorer-risk", lang = _page_lang(), kwargs...) = missingish(p) ? h.span("–") :
+    h.span(risk_level(p; lang, kwargs...), h.br(), h.small(_percent(p, lang)); class,
+           data_risk = risk_level(p; lang, kwargs...))
 
 _splat(x) = x isa Tuple ? x : (x,)
 
@@ -239,14 +292,15 @@ numcell(text, value) = h.td(_splat(text)...; data_sort_value = missingish(value)
 
 # --- Simulated-data labelling -------------------------------------------------
 
-simulated_badge(label = "simulierte Daten"; class = "region-explorer-sim") =
-    h.small(class = class)(label)
+"A small \"simulierte Daten\" mark (\"simulated data\" in English, `lang`), or `label`."
+simulated_badge(label = nothing; class = "region-explorer-sim", lang = _page_lang()) =
+    h.small(class = class)(something(label, _texts(lang).simulated))
 
 # --- Charts ---------------------------------------------------------------------
 
 # Successive `config(config = …)` terms merge, so every chart ends in `* GERMAN`
-# (German number format 1.234,5, German dates and times, horizontal x labels)
-# and clickable charts add `* POINTER`.
+# (German number format 1.234,5, German dates and times, horizontal x labels),
+# or `* ENGLISH` on an English page, and clickable charts add `* POINTER`.
 #
 # AlgebraOfVega supplies d3's de-DE number and time locale. Date order and
 # clock come from format strings, which Vega
@@ -261,15 +315,24 @@ const GERMAN = AoV.locale_config(:de) * AoV.config(config = Dict(
                                             "date" => "%a %-d.", "week" => "%-d. %b",
                                             "month" => "%B", "year" => "%Y")),
     "axisX" => Dict("labelAngle" => 0)))
+# The same for an English page: d3's en-US number and time locale (1,234.5, Vega's
+# own US date formats) and horizontal x labels.
+const ENGLISH = AoV.locale_config(:en) * AoV.config(config = Dict("axisX" => Dict("labelAngle" => 0)))
 const POINTER = AoV.config(config = Dict("mark" => Dict("cursor" => "pointer")))
 
+_chart_locale(lang) = (; de = GERMAN, en = ENGLISH)[_lang(lang)]
+
 """
-Chart with title, one-line reading aid and an expandable explanation, captions
-in German. Other keywords forward to AoV's `with_plot_caption` (e.g.
+    captioned(spec, id; title, short, long, lang = <the page's>, texts = plot_texts(lang), kw...)
+
+Chart with title, one-line reading aid and an expandable explanation. The
+words AlgebraOfVega writes around it (the "Mehr" toggle, the export menu, a
+zoomed map's "Zoom zurücksetzen" button) are in `lang`, German or English.
+Other keywords forward to AoV's `with_plot_caption` (e.g.
 `images=(), data_download=false, html_download=false` for a map that serves as
 a selector in a narrow panel).
 """
-captioned(spec, id; title, short, long, texts = AoV.plot_texts(:de), kw...) =
+captioned(spec, id; title, short, long, lang = _page_lang(), texts = AoV.plot_texts(_lang(lang)), kw...) =
     AoV.with_plot_caption(spec, HTMXObjects.CaptionSpec(; title, short, long = h.div(long...));
                           plot_id = id, texts, kw...)
 
@@ -936,16 +999,19 @@ end
 # compact German numbers in `de_compact`'s units, Tsd., Mio. or Mrd. ("500 Tsd.",
 # "1,5 Mio."), the unit picked again where rounding reaches the next one, with up
 # to four significant digits so neighbouring ticks stay apart ("102,5 Tsd."
-# between 102 and 103 Tsd. on a narrow scale). Below 10.000, a
-# category, and a tick Vega leaves blank (a log scale labels only some ticks)
-# keep Vega's own label, which GERMAN already writes in German at the precision
-# of the tick step. Vega-Lite reads `labelExpr` on the coloured layer's own
-# legend, not from the config.
-const _COMPACT_LEGEND_LABELS = join((
-    "isNumber(datum.value) && datum.label !== '' && abs(datum.value) >= 9999.5 ? (",
-    "abs(datum.value) >= 999950000 ? format(datum.value / 1e9, ',.4~r') + ' Mrd.' : ",
-    "abs(datum.value) >= 999950 ? format(datum.value / 1e6, ',.4~r') + ' Mio.' : ",
-    "format(datum.value / 1e3, ',.4~r') + ' Tsd.') : datum.label"))
+# between 102 and 103 Tsd. on a narrow scale). An English map writes K, M and B
+# ("500K", "1.5M"). Below 10.000, a category, and a tick Vega leaves blank (a
+# log scale labels only some ticks) keep Vega's own label, which the chart's
+# locale already writes at the precision of the tick step. Vega-Lite reads
+# `labelExpr` on the coloured layer's own legend, not from the config.
+function _compact_legend_labels(lang)
+    thousand, million, billion = ("'" * u * "'" for u in _texts(lang).compact_units)
+    return join((
+        "isNumber(datum.value) && datum.label !== '' && abs(datum.value) >= 9999.5 ? (",
+        "abs(datum.value) >= 999950000 ? format(datum.value / 1e9, ',.4~r') + $billion : ",
+        "abs(datum.value) >= 999950 ? format(datum.value / 1e6, ',.4~r') + $million : ",
+        "format(datum.value / 1e3, ',.4~r') + $thousand) : datum.label"))
+end
 
 # The column a colour mapping (`:share`, `:share => "Anteil (%)"`, `:share => f => "…"`) reads.
 _color_column(c::Pair) = _color_column(first(c))
@@ -954,11 +1020,11 @@ _color_column(c::AbstractString) = Symbol(c)
 
 # Compact legend labels for a colour column of numbers (not of categories,
 # dates or flags, whose legends keep their own labels).
-_color_legend(values, ::Nothing) = Dict{String,Any}()
-function _color_legend(values, color)
+_color_legend(values, ::Nothing, lang) = Dict{String,Any}()
+function _color_legend(values, color, lang)
     col = Tables.getcolumn(Tables.columns(values), _color_column(color))
     all(v -> missingish(v) || (v isa Real && !(v isa Bool)), col) || return Dict{String,Any}()
-    return Dict{String,Any}("color" => Dict("legend" => Dict("labelExpr" => _COMPACT_LEGEND_LABELS)))
+    return Dict{String,Any}("color" => Dict("legend" => Dict("labelExpr" => _compact_legend_labels(lang))))
 end
 
 """
@@ -968,15 +1034,17 @@ end
                context=nothing, context_color="rgba(128,128,128,0.3)",
                outline=nothing, outline_color="#c0392b", outline_width=2.5,
                frame=:auto, frame_margin=0.12, labels=nothing, label_at=nothing,
-               label_moved=nothing)
+               label_moved=nothing, lang=<the page's>)
 
 Regions of `geo` (a GeoJSON FeatureCollection, or its address, which the
 browser loads once) coloured by a column of `values`, joined on `key`. `color` is an AoV mapping pair such as
 `:share => "Anteil (%)"`; `tooltip` lists Vega-Lite tooltip entries. The legend
 sits below the map; a numeric colour's legend writes its values from 10.000 on
-as compact German numbers ("500 Tsd.", "1,5 Mio."), labels that would touch
-are dropped, and a label at either end of the gradient is moved inside it, so
-the chart's edge never cuts one (AlgebraOfVega's lowering). Clickable (`POINTER`) with German numbers (`GERMAN`). To
+as compact numbers ("500 Tsd.", "1,5 Mio."; in English "500K", "1.5M"), labels
+that would touch are dropped, and a label at either end of the gradient is
+moved inside it, so the chart's edge never cuts one (AlgebraOfVega's lowering).
+Clickable (`POINTER`), with numbers and dates in `lang`: German (`GERMAN`), or
+English (`ENGLISH`). To
 zoom, pass `geo_subset(geo, keys)` and the matching rows. `marks` adds layers
 on the map, e.g. points at longitude/latitude (`mapping(:lon, :lat) * visual(Scatter)`);
 a layer may carry its own `config(...)`, such as its own tooltip.
@@ -1037,8 +1105,9 @@ the spec. What needs coordinates on the server then comes from the app:
 
 Every map pans and zooms, at every level (AlgebraOfVega's map pan and zoom):
 the mouse wheel zooms around the pointer, a drag pans, two fingers pinch and
-move it on a touch screen, and a "Zoom zurücksetzen" button brings back the
-fitted view. Every layer moves with the map, and names stay fitted to its edge.
+move it on a touch screen, and a "Zoom zurücksetzen" button ("Reset zoom";
+`captioned`'s `lang`) brings back the fitted view. Every layer moves with the
+map, and names stay fitted to its edge.
 A drag is no click, so a pan never drills down through `chart_click_script`.
 The spec carries no params of its own, which would keep the map still.
 
@@ -1052,7 +1121,8 @@ function choropleth(values, geo; key = :AGS, color, tooltip = Any[], height = 44
                     stroke = "white", strokeWidth = 0.75, marks = nothing,
                     context = nothing, context_color = _CONTEXT_GREY,
                     outline = nothing, outline_color = "#c0392b", outline_width = 2.5,
-                    frame = :auto, frame_margin = 0.12, labels = nothing, label_at = nothing, label_moved = nothing)
+                    frame = :auto, frame_margin = 0.12, labels = nothing, label_at = nothing, label_moved = nothing,
+                    lang = _page_lang())
     ctx = _context(context, key)
     outline = _outline(outline, key)
     target = _frame_target(frame, geo, ctx, outline)
@@ -1061,7 +1131,7 @@ function choropleth(values, geo; key = :AGS, color, tooltip = Any[], height = 44
     clip = target === nothing ? (;) : (; clip = true)
     polygons = AoV.data(values) * _region_mapping(key, color, _stroke_key(stroke)) * _regions(geo; merge(geoshape_kw, (; projection = proj))...) *
                AoV.visual(; _neutral_fill(color, context_color)..., _fixed_stroke(_stroke_key(stroke))..., strokeWidth, clip...) *
-               AoV.config(encoding = merge(Dict{String,Any}("tooltip" => tooltip), _color_legend(values, color)))
+               AoV.config(encoding = merge(Dict{String,Any}("tooltip" => tooltip), _color_legend(values, color, lang)))
     layers = ctx === nothing ? polygons : _context_layer(ctx, proj; color = context_color, stroke, strokeWidth, clip) + polygons
     outline === nothing || (layers = layers + _outline_layer(outline, proj; color = outline_color, width = outline_width, clip))
     labels === nothing || (layers = layers + _label_layers(values, geo, get(geoshape_kw, :key, key), labels, label_at, label_moved, tooltip; clip))
@@ -1071,22 +1141,23 @@ function choropleth(values, geo; key = :AGS, color, tooltip = Any[], height = 44
     return layers * AoV.config(height = height, scales = AoV.scales(Color = color_scale),
                                config = Dict("legend" => Dict("orient" => "bottom", "titleLimit" => 0,
                                                               "gradientLength" => 260, "labelOverlap" => "greedy",
-                                                              "labelSeparation" => 8))) * POINTER * GERMAN
+                                                              "labelSeparation" => 8))) * POINTER * _chart_locale(lang)
 end
 
 """
-    ranking(values; label, value, xlabel, ylabel, tooltip=[])
+    ranking(values; label, value, xlabel, ylabel, tooltip=[], lang=<the page's>)
 
 Dot ranking of regions by `value` (one row per region, highest first): the
-friendly companion of a choropleth. Clickable (`POINTER`) with German numbers.
+friendly companion of a choropleth. Clickable (`POINTER`), with numbers in
+`lang` (German or English).
 """
-function ranking(values; label, value, xlabel, ylabel, tooltip = Any[], color = "#2a78d6")
+function ranking(values; label, value, xlabel, ylabel, tooltip = Any[], color = "#2a78d6", lang = _page_lang())
     labels = collect(getproperty(values, label))
     order = labels[sortperm(collect(getproperty(values, value)); rev = true, by = v -> missingish(v) ? -Inf : v)]
     return AoV.data(values) * AoV.mapping(value => xlabel, y = label => ylabel) *
            AoV.visual(AoV.Makie.Scatter; color, markersize = 9) *
            AoV.config(height = 22 * length(labels) + 40,
-                      encoding = Dict("y" => Dict("sort" => order), "tooltip" => tooltip)) * POINTER * GERMAN
+                      encoding = Dict("y" => Dict("sort" => order), "tooltip" => tooltip)) * POINTER * _chart_locale(lang)
 end
 
 # --- Funnel plot ------------------------------------------------------------------
@@ -1132,8 +1203,11 @@ function _funnel_z(level)
     return sqrt(2) * SpecialFunctions.erfinv(level)
 end
 
-# "95", "99,8": a level as a German percentage without trailing zeros.
-_level_text(level) = rstrip(rstrip(de_number(100 * level; digits = 3), '0'), ',')
+# "95", "99,8" ("99.8" in English): a level as a percentage without trailing zeros.
+function _level_text(level, lang)
+    text = rstrip(rstrip(de_number(100 * level; digits = 3), '0'), ',')
+    return _lang(lang) === :de ? text : replace(text, ',' => '.')
+end
 
 _field_title(f::Pair) = (first(f), string(last(f)))
 _field_title(f) = (f, string(f))
@@ -1145,8 +1219,8 @@ const _FUNNEL_COLORS = ("#8a8985", "#2a78d6")   # observed, estimate (ranking's 
 """
     funnel(values; exposure, rate, label, xlabel, ylabel, estimate = nothing,
            pooled = nothing, limits = (0.95, 0.998), model = :poisson, periods = 1,
-           per = 1, series = ("beobachtet", "Schätzung"), digits = 1,
-           tooltip = [], height = 420)
+           per = 1, lang = <the page's>, series = ("beobachtet", "Schätzung"),
+           digits = 1, tooltip = [], height = 420)
 
 Funnel plot: each unit's (a region's, a facility's) `rate` over its
 `exposure`, between the control limits around the pooled rate. A small unit's
@@ -1170,19 +1244,20 @@ unit; `exposure` (horizontal axis), `rate` and `label` name its columns.
 - `estimate` (optional) is a column of model estimates, such as a shrunk
   (Bayes) median. Each unit is then drawn twice, its observed rate as an open
   dot and its estimate as a filled one, joined by a bar, and `series` names
-  the two in the legend and tooltip.
+  the two in the legend and tooltip (in English "observed" and "estimate").
 - The tooltip shows the label, exposure, observed rate and estimate (`digits`
   decimals); `tooltip` adds entries after these (fields of `values`).
 - A row without its exposure or rate is not drawn; an exposure of 0 or less is
   an `ArgumentError`.
 
 Every column of `values` stays on its dots, so a click (`chart_click_script`)
-gets the unit's own row. Clickable (`POINTER`) with German numbers
-(`GERMAN`).
+gets the unit's own row. Clickable (`POINTER`). Its numbers and its own words
+(the limit lines, "Linie", "Gesamt") are in `lang`, German or English.
 """
 function funnel(values; exposure, rate, label, xlabel, ylabel, estimate = nothing, pooled = nothing,
-                limits = (0.95, 0.998), model = :poisson, periods = 1, per = 1,
-                series = ("beobachtet", "Schätzung"), digits = 1, tooltip = Any[], height = 420)
+                limits = (0.95, 0.998), model = :poisson, periods = 1, per = 1, lang = _page_lang(),
+                series = _texts(lang).funnel_series, digits = 1, tooltip = Any[], height = 420)
+    words = _texts(lang)
     cols = Tables.columntable(values)
     label_col, label_title = _field_title(label)
     xs, ys = cols[exposure], cols[rate]
@@ -1207,21 +1282,21 @@ function funnel(values; exposure, rate, label, xlabel, ylabel, estimate = nothin
     # most (the small units), and the pooled rate as a line along them.
     grid = exp.(range(log(0.9 * minimum(x)), log(1.05 * maximum(x)); length = 100))
     line_tip = AoV.config(encoding = Dict("tooltip" => Any[
-        Dict("field" => "funnel_line", "title" => "Linie"),
+        Dict("field" => "funnel_line", "title" => words.funnel_line),
         Dict("field" => "funnel_x", "title" => xlabel, "format" => ",~f"),
         Dict("field" => "funnel_y", "title" => ylabel, "format" => fmt)]))
     layers = nothing
     add(l) = (layers = layers === nothing ? l : layers + l)
     for (k, level) in enumerate(sort(collect(limits); rev = true))
         bounds = [funnel_limits(p, g * periods; level, model) for g in grid]
-        name = _level_text(level) * "-%-Grenze"
+        lower, upper = (_fill(t, :level => _level_text(level, lang)) for t in words.funnel_limits)
         table = (; funnel_x = vcat(grid, grid), funnel_y = per .* vcat(first.(bounds), last.(bounds)),
-                   funnel_line = vcat(fill(name * " unten", length(grid)), fill(name * " oben", length(grid))))
+                   funnel_line = vcat(fill(lower, length(grid)), fill(upper, length(grid))))
         dash = _FUNNEL_DASHES[mod1(length(limits) - k + 1, length(_FUNNEL_DASHES))]
         add(AoV.data(table) * AoV.mapping(X, Y; group = :funnel_line) *
             AoV.visual(AoV.Makie.Lines; color = _FUNNEL_GREY, linestyle = dash) * line_tip)
     end
-    mean_line = (; funnel_x = [first(grid), last(grid)], funnel_y = fill(per * p, 2), funnel_line = fill("Gesamt", 2))
+    mean_line = (; funnel_x = [first(grid), last(grid)], funnel_y = fill(per * p, 2), funnel_line = fill(words.funnel_pooled, 2))
     add(AoV.data(mean_line) * AoV.mapping(X, Y) * AoV.visual(AoV.Makie.Lines; color = _FUNNEL_GREY) * line_tip)
 
     point_tip = AoV.config(encoding = Dict("tooltip" => Any[
@@ -1236,7 +1311,7 @@ function funnel(values; exposure, rate, label, xlabel, ylabel, estimate = nothin
     if estimated === nothing
         add(AoV.data(points(observed, series[1])) * AoV.mapping(X, Y) *
             AoV.visual(AoV.Makie.Scatter; color = last(_FUNNEL_COLORS), markersize = 8) * point_tip)
-        return layers * AoV.config(; height) * POINTER * GERMAN
+        return layers * AoV.config(; height) * POINTER * _chart_locale(lang)
     end
     has = findall(!ismissing, estimated)
     shown = Float64.(estimated[has])
@@ -1251,7 +1326,7 @@ function funnel(values; exposure, rate, label, xlabel, ylabel, estimate = nothin
         AoV.visual(AoV.Makie.Scatter; markersize = 8) * point_tip)
     return layers * AoV.config(; height, config = Dict("legend" => Dict("orient" => "top")),
                                scales = AoV.scales(Color = (; categories = collect(series), palette = collect(_FUNNEL_COLORS)))) *
-           POINTER * GERMAN
+           POINTER * _chart_locale(lang)
 end
 
 """
@@ -1351,9 +1426,18 @@ _js_string(s) = "\"" * replace(string(s), "\\" => "\\\\", "\"" => "\\\"") * "\""
 How a clickable chart works on a touch screen, in German: a tap shows a mark's
 tooltip, a long press is the click (AlgebraOfVega's touch input, which writes
 no hint of its own). Put it in the chart's caption beside your sentence about
-what a click does.
+what a click does. `touch_hint(lang)` is the same in the page's language.
 """
-const TOUCH_HINT = "Auf dem Touchscreen: Tippen zeigt, langes Drücken klickt."
+const TOUCH_HINT = _TEXTS.de.touch_hint
+
+"""
+    touch_hint(lang = <the page's>)
+
+`TOUCH_HINT` in `lang`: "Auf dem Touchscreen: Tippen zeigt, langes Drücken
+klickt." in German, "On a touch screen: tap to show, long-press to click." in
+English.
+"""
+touch_hint(lang = _page_lang()) = _texts(lang).touch_hint
 
 """
     chart_click_script(routes) -> String
@@ -1464,7 +1548,7 @@ _cell(c::Column, r) = _td(c.cell(r), c.value === nothing ? nothing : c.value(r))
 
 """
     explorer_table(rows; columns, key, id, detail_url, groupings=nothing, group_by=nothing,
-                   texts=table_texts(:de), kw...)
+                   lang=<the page's>, texts=table_texts(lang), kw...)
 
 One sortable, searchable master/detail table over `rows`, its columns given
 as `Column`s. Every leaf opens its detail in place from `detail_url(row)`
@@ -1472,12 +1556,14 @@ as `Column`s. Every leaf opens its detail in place from `detail_url(row)`
 `groupings` (`name => row -> key` pairs, `nothing` for the flat view) the
 reader regroups in the browser, with no request, so a `record!` static bundle
 regroups too; group rows show the key, the count and each column's `summary`.
+The table's own words (search, sort menus, group rows) are HTMXObjects'
+`table_texts` in `lang`, German or English.
 Other keywords forward to `master_detail_table` (`initially_open`,
 `search_query`, …).
 """
 function explorer_table(rows; columns::AbstractVector{Column}, key, id, detail_url,
-                        groupings = nothing, group_by = nothing,
-                        texts = HTMXObjects.table_texts(:de), kw...)
+                        groupings = nothing, group_by = nothing, lang = _page_lang(),
+                        texts = HTMXObjects.table_texts(_lang(lang)), kw...)
     headers = Any[_header(c) for c in columns]
     master = r -> Tuple(_cell(c, r) for c in columns)
     grouped = groupings === nothing ? (;) : (; groupings, group_by,
@@ -1488,14 +1574,18 @@ end
 
 # --- Map-left, view-right layout --------------------------------------------------
 
-const _LAYOUT_MODES = ("karte" => "Nur Karte", "beides" => "Karte und Ansicht", "ansicht" => "Nur Ansicht")
+# The layout modes' keys, in the order of the texts' `modes`; the script and the
+# remembered choice use the keys, whatever the page's language.
+const _LAYOUT_MODES = ("karte", "beides", "ansicht")
 
 """
-    explorer_layout(body; id, label="Anzeige:", url=nothing, url_params=(;))
+    explorer_layout(body; id, lang=<the page's>, label="Anzeige:", url=nothing, url_params=(;))
 
 The persistent frame of a region explorer: three toggle buttons, drawn as
-`switch_pills`, to show only the map, both, or only the view, and the zoom
-target `id` holding `body` (`region_body`). The split and the mode are
+`switch_pills`, to show only the map, both, or only the view ("Nur Karte",
+"Karte und Ansicht", "Nur Ansicht" after `label`; in English "Show:", "Map
+only", "Map and view", "View only"), and the zoom target `id` holding `body`
+(`region_body`). The split and the mode are
 remembered per browser; a zoom swaps the body only, so they survive it, and
 the window stays where it is.
 
@@ -1509,14 +1599,14 @@ was rendered for, the zoom target loads them. In a static bundle, whose page
 file always holds the view it was exported at, a reload, a new tab or a shared
 link of a deeper level then shows that level.
 """
-function explorer_layout(body; id, label = "Anzeige:", url = nothing, url_params = (;))
+function explorer_layout(body; id, lang = _page_lang(), label = _texts(lang).display, url = nothing, url_params = (;))
     isempty(url_params) == (url === nothing) || throw(ArgumentError("explorer_layout: give `url` and " *
         "`url_params` together: the level the address names loads from `url` with the declared parameter"))
     level = url === nothing ? (;) : (; hx_get = url, hx_trigger = "none", url_params...)
     return h.div(class = "region-explorer", data_region_layout = "beides")(
         h.p(class = "region-explorer-modes")(h.small(label), " ",
             (h.button(text; type = "button", aria_pressed = mode == "beides" ? "true" : "false",
-                      data_region_mode = mode) for (mode, text) in _LAYOUT_MODES)...),
+                      data_region_mode = mode) for (mode, text) in zip(_LAYOUT_MODES, _texts(lang).modes))...),
         h.div(; id, class = "region-explorer-body", level...)(body))
 end
 
@@ -1526,27 +1616,31 @@ end
 const _SPLIT_START, _SPLIT_MIN, _SPLIT_MAX = 42, 20, 80
 
 """
-    region_body(map, view; nav=(), view_id="region-explorer-view")
+    region_body(map, view; nav=(), view_id="region-explorer-view", lang=<the page's>)
 
 One region's content: `nav` (breadcrumb, zoom links) above the map on the left
 and `view` (usually an HTMXObjects `tabset`) on the right, with a divider you
 drag sideways, or focus and move with ←/→ (Home and End: the map's smallest and
 largest share). It is a window splitter to assistive technology: its value is
-the map's share of the width, kept current as it moves and across a zoom.
+the map's share of the width, kept current as it moves and across a zoom, named
+in `lang` ("Karte 42 %", in English "Map 42%").
 `view_id` is the target for swapping the view alone (a Kita picked on the map),
 leaving the map as it is. Outside `explorer_layout` (a zoom route opened as a
 page) it keeps the same layout at the default split, so the map, which stays in
 view while the page scrolls, never covers the view.
 """
-region_body(map, view; nav = (), view_id = "region-explorer-view") = h.div(class = "region-explorer-region")(
-    nav...,
-    h.div(class = "region-explorer-grid")(
-        h.div(class = "region-explorer-map")(map),
-        h.div(class = "region-explorer-divider", role = "separator", aria_orientation = "vertical",
-              aria_label = "Breite von Karte und Ansicht", tabindex = "0",
-              aria_valuenow = string(_SPLIT_START), aria_valuemin = string(_SPLIT_MIN),
-              aria_valuemax = string(_SPLIT_MAX), aria_valuetext = "Karte $(_SPLIT_START) %"),
-        h.div(id = view_id, class = "region-explorer-view")(view)))
+function region_body(map, view; nav = (), view_id = "region-explorer-view", lang = _page_lang())
+    words = _texts(lang)
+    return h.div(class = "region-explorer-region")(
+        nav...,
+        h.div(class = "region-explorer-grid")(
+            h.div(class = "region-explorer-map")(map),
+            h.div(class = "region-explorer-divider", role = "separator", aria_orientation = "vertical",
+                  aria_label = words.divider, tabindex = "0",
+                  aria_valuenow = string(_SPLIT_START), aria_valuemin = string(_SPLIT_MIN),
+                  aria_valuemax = string(_SPLIT_MAX), aria_valuetext = _fill(words.divider_value, :pct => _SPLIT_START)),
+            h.div(id = view_id, class = "region-explorer-view")(view)))
+end
 
 # The layout modes and `switch_pills` share one pill look. The shown view is
 # filled in the text colour (Pico's contrast tokens, which Pico does not rewrite
@@ -1719,7 +1813,14 @@ function glossary(terms; class = "region-explorer-glossar")
     return h.dl(class = class)(parts...)
 end
 
-kpi_tile(label, value, context...; simulated = false, badge_label = "simulierte Daten",
+"""
+    kpi_tile(label, value, context...; simulated = false, lang = <the page's>,
+             badge_label = "simulierte Daten", badge_class = "region-explorer-sim")
+
+A key figure: `label` above `value` in large type, `context` below it. A
+`simulated` figure carries `simulated_badge` ("simulated data" in English).
+"""
+kpi_tile(label, value, context...; simulated = false, lang = _page_lang(), badge_label = _texts(lang).simulated,
          badge_class = "region-explorer-sim") =
     h.article(class = "region-explorer-kpi")(h.small(label, simulated ? simulated_badge(badge_label; class = badge_class) : ""),
               h.p(value), h.small(context...))
@@ -1739,10 +1840,12 @@ _html(x) = sprint(show, MIME"text/html"(), x)
 
 """
     explorer_page(content; title, head_title=title, nav=[], base="", assets="assets/vendor",
-                  vega=(;), lang=<the route's __lang__, else "de">, error_texts=error_texts(:de),
+                  vega=(;), lang=<the route's __lang__, else "de">, error_texts=error_texts(lang),
                   extra_head=[], kw...)
 
-HTMXObjects' `pico_page` with RegionExplorer's head and German defaults. The
+HTMXObjects' `pico_page` with RegionExplorer's head, German unless the route
+declares another language: `lang` is the page's `<html lang>`, and the
+framework's words (`error_texts`) follow it, German for "de", else English. The
 header's home link is `title` (bold) to `base * "/"`; `nav` holds `pico_page`'s
 navigation entries (`label => href`, `private(label => href)`, or elements),
 and the entry of the page being read gets `aria-current="page"`. `head_title`
@@ -1755,7 +1858,7 @@ the library versions, …) goes to `pico_page`.
 function explorer_page(content; title, head_title = title, nav = Pair[], base = "",
                        assets = "assets/vendor", vega = (;),
                        lang = something(HTMXObjects.page_lang(), "de"),
-                       error_texts = HTMXObjects.error_texts(:de), extra_head = Any[], kw...)
+                       error_texts = HTMXObjects.error_texts(_lang(lang)), extra_head = Any[], kw...)
     own = Any[explorer_assets()...]
     vega === nothing || append!(own, AoV.vega_head(; vega...))
     rendered = Set(_html(x) for x in own)
