@@ -1105,6 +1105,12 @@ end
 
     # English, call by call.
     @test touch_hint(:en) == touch_hint("en-US") == "On a touch screen: tap to show, long-press to click."
+    # `lang` is a keyword here as on every other function that writes words (snag
+    # touch-hint-lang-ff95c67f); the positional form of 0.1.20 stays the same.
+    @test touch_hint(; lang = :en) == touch_hint(; lang = "en-GB") == touch_hint(:en)
+    @test touch_hint(; lang = :de) == touch_hint(; lang = "de-CH") == TOUCH_HINT
+    @test_throws ArgumentError touch_hint(; lang = :fr)
+    @test_throws MethodError touch_hint(:de; lang = :en)    # one language, not two
     @test RegionExplorer._compact_legend_labels(:en) == "isNumber(datum.value) && datum.label !== '' && " *
         "abs(datum.value) >= 9999.5 ? (abs(datum.value) >= 999950000 ? format(datum.value / 1e9, ',.4~r') + 'B' : " *
         "abs(datum.value) >= 999950 ? format(datum.value / 1e6, ',.4~r') + 'M' : " *

@@ -1426,18 +1426,20 @@ _js_string(s) = "\"" * replace(string(s), "\\" => "\\\\", "\"" => "\\\"") * "\""
 How a clickable chart works on a touch screen, in German: a tap shows a mark's
 tooltip, a long press is the click (AlgebraOfVega's touch input, which writes
 no hint of its own). Put it in the chart's caption beside your sentence about
-what a click does. `touch_hint(lang)` is the same in the page's language.
+what a click does. `touch_hint()` is the same in the page's language.
 """
 const TOUCH_HINT = _TEXTS.de.touch_hint
 
 """
-    touch_hint(lang = <the page's>)
+    touch_hint(; lang = <the page's>)
 
 `TOUCH_HINT` in `lang`: "Auf dem Touchscreen: Tippen zeigt, langes Drücken
 klickt." in German, "On a touch screen: tap to show, long-press to click." in
-English.
+English. `lang` is a keyword, as for every other function that writes words;
+`touch_hint(lang)` (RegionExplorer 0.1.20's spelling) is the same.
 """
-touch_hint(lang = _page_lang()) = _texts(lang).touch_hint
+touch_hint(; lang = _page_lang()) = _texts(lang).touch_hint
+touch_hint(lang) = touch_hint(; lang)
 
 """
     chart_click_script(routes) -> String
