@@ -11,6 +11,14 @@ floor, for example `[compat] RegionExplorer = "0.1.1"`, so an environment that
 pins an older RegionExplorer commit is refused when it resolves instead of
 failing at run time.
 
+## 0.1.21
+
+- `touch_hint` takes the language as a keyword, `touch_hint(; lang = :en)`, as
+  every other function that writes words does (`captioned`, `choropleth`,
+  `explorer_table`, …). In 0.1.20 it took the language only positionally, and
+  `touch_hint(; lang = :en)` threw a `MethodError`. `touch_hint(:en)` still
+  works; `touch_hint()` still follows the page's language.
+
 ## 0.1.20
 
 - An explorer can be English. Every word and number format RegionExplorer
