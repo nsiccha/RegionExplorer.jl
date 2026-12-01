@@ -921,10 +921,28 @@ end
     @test count("<article class=\"region-explorer-kpi\">", row) == 2
     @test findfirst("Gemeinden", row).start < findfirst("Messorte", row).start
     @test occursin("<p>10.786</p>", row) && occursin("simulierte Daten", row)
-    # Its layout ships with explorer_assets().
+    # The badge follows its label after a space: "Messorte" and the badge never
+    # read "Messortesimulierte Daten" (todo 0b27p7l). An unsimulated tile has none.
+    @test occursin("<small>Messorte <small class=\"region-explorer-sim\">simulierte Daten</small></small>", row)
+    @test occursin("<small>Gemeinden</small>", row)
+    # Its layout ships with explorer_assets(), and so do the badge's pill and the
+    # risk classes' dots.
     css = sprint(show, "text/html", h.div(explorer_assets()...))
     @test occursin(".region-explorer-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr))", css)
     @test occursin(".region-explorer-kpi>p{font-size:1.4rem", css)
+    @test occursin(".region-explorer-sim{display:inline-block;", css) && occursin("border:1px solid #fab219", css)
+    @test occursin(".region-explorer-risk::before{content:\"●\"", css)
+    for level in ("high", "mid", "low")
+        @test occursin(".region-explorer-risk[data-risk-level=\"$level\"]{--region-explorer-risk-color:", css)
+    end
+    # The level the dot's colour follows is the same word in every language, also
+    # for custom thresholds and labels.
+    for (p, level) in ((0.75, "high"), (0.45, "mid"), (0.1, "low")), lang in (:de, :en)
+        @test occursin("data-risk-level=\"$level\"", sprint(show, "text/html", risk_badge(p; lang)))
+        @test occursin("data-risk-level=\"$level\"", sprint(show, "text/html", risk_inline(p; lang)))
+    end
+    @test occursin("data-risk-level=\"high\"", sprint(show, "text/html",
+        risk_badge(0.35; high = 0.3, mid = 0.1, labels = ("A", "B", "C"))))
 end
 
 # A site on explorer_page: the shell marks the nav entry of the request's page,
