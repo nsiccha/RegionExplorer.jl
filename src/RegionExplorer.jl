@@ -270,20 +270,26 @@ end
 
 The risk class of probability `p`: `labels` (in `lang`, "hoch", "mittel",
 "niedrig" or "high", "medium", "low") from `high` and `mid` on.
-`risk_inline` and `risk_badge` write it with `p` as a percentage in `lang`.
+`risk_inline` and `risk_badge` write it with `p` as a percentage in `lang`,
+after a dot in the class's colour: red from `high` on, amber from `mid` on, green
+below (`explorer_assets()`; `data-risk-level` is `high`, `mid` or `low` in every
+language, `data-risk` the label).
 """
 function risk_level(p; high = 0.6, mid = 0.3, lang = _page_lang(), labels = _texts(lang).risk)
     missingish(p) && return missing
     return p >= high ? labels[1] : p >= mid ? labels[2] : labels[3]
 end
 
+# The risk class as a word that is the same in every language, for the styles.
+_risk_rank(p; high = 0.6, mid = 0.3, _...) = p >= high ? "high" : p >= mid ? "mid" : "low"
+
 risk_inline(p; class = "region-explorer-risk", lang = _page_lang(), kwargs...) = missingish(p) ? h.span("–") :
     h.span(risk_level(p; lang, kwargs...) * " (" * _percent(p, lang) * ")"; class,
-           data_risk = risk_level(p; lang, kwargs...))
+           data_risk = risk_level(p; lang, kwargs...), data_risk_level = _risk_rank(p; kwargs...))
 
 risk_badge(p; class = "region-explorer-risk", lang = _page_lang(), kwargs...) = missingish(p) ? h.span("–") :
     h.span(risk_level(p; lang, kwargs...), h.br(), h.small(_percent(p, lang)); class,
-           data_risk = risk_level(p; lang, kwargs...))
+           data_risk = risk_level(p; lang, kwargs...), data_risk_level = _risk_rank(p; kwargs...))
 
 _splat(x) = x isa Tuple ? x : (x,)
 
@@ -292,7 +298,13 @@ numcell(text, value) = h.td(_splat(text)...; data_sort_value = missingish(value)
 
 # --- Simulated-data labelling -------------------------------------------------
 
-"A small \"simulierte Daten\" mark (\"simulated data\" in English, `lang`), or `label`."
+"""
+    simulated_badge(label = nothing; class = "region-explorer-sim", lang = <the page's>)
+
+A small \"simulierte Daten\" mark (\"simulated data\" in English, `lang`), or
+`label`: a pill with an amber border, its text in the colour around it
+(`explorer_assets()`).
+"""
 simulated_badge(label = nothing; class = "region-explorer-sim", lang = _page_lang()) =
     h.small(class = class)(something(label, _texts(lang).simulated))
 
@@ -1655,7 +1667,9 @@ end
 # part breaks inside (a narrow column broke "2,27 Mio. (2,18–2,37 Mio.)" over
 # five lines). A `kpi_row` fits as many tiles side by side as are at least
 # 220 px wide; a tile in it drops Pico's article margin, the grid's gap spaces
-# them.
+# them. A `simulated_badge` is a pill with an amber border, its text in the
+# colour around it (in a table row's label button Pico makes that the inverse
+# colour), and a risk class has a dot before it in its colour (SQKM's looks).
 const _LAYOUT_CSS = """
 p:is(.region-explorer-modes,.region-explorer-switch){display:flex;flex-wrap:wrap;align-items:center;gap:.3rem;margin-bottom:.5rem}
 p:is(.region-explorer-modes,.region-explorer-switch)>small{margin-right:.2rem}
@@ -1684,13 +1698,19 @@ a[data-region-zoom][aria-current]{font-weight:600}
 .region-explorer-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:1rem;margin:1rem 0}
 .region-explorer-kpis>.region-explorer-kpi{margin:0}
 .region-explorer-kpi>p{font-size:1.4rem;margin:.2rem 0}
+.region-explorer-sim{display:inline-block;font-size:.7em;font-weight:600;vertical-align:middle;padding:.1em .6em;border-radius:1em;border:1px solid #fab219;color:inherit;white-space:nowrap}
+.region-explorer-risk::before{content:"●";content:"●" / "";margin-right:.35em;color:var(--region-explorer-risk-color,currentColor)}
+.region-explorer-risk[data-risk-level="high"]{--region-explorer-risk-color:#d03b3b}
+.region-explorer-risk[data-risk-level="mid"]{--region-explorer-risk-color:#fab219}
+.region-explorer-risk[data-risk-level="low"]{--region-explorer-risk-color:#0ca30c}
 """
 
 # Divider drag (pointer and ←/→, Home, End), the three layout modes, the
 # remembered split (also on an explorer htmx brings in later: a lazy load, a page
 # Back restores), and the open tab kept across a zoom: once the swapped-in tabset
 # has settled (its links are live), it opens the tab of the same name when it has
-# one (a lazy tab then loads once). Listeners are added once per document. A
+# one (a lazy tab then loads once), also when a progress placeholder answered the
+# zoom first. Listeners are added once per document. A
 # `region_body` without its `explorer_layout` (a zoom route opened as a page)
 # keeps a dragged split on its own grid. A divider's ARIA value follows the split
 # its explorer shows: a zoom swaps in a new divider, rendered at the start value,
@@ -1783,16 +1803,32 @@ const _LAYOUT_JS = """
       if(z.style.minHeight && (z.querySelector('.region-explorer-region') || !z.querySelector('[hx-trigger]'))) z.style.minHeight = '';
     });
   });
+  // The open tab kept across a zoom: a swap into a target that holds a tabset
+  // (a zoom, a view picked on the map) remembers the target and its open tab,
+  // and once that swap has happened, the first settle that finds a tabset in
+  // the target opens the tab of that name. A progress placeholder that answers
+  // first settles with no tabset and leaves the name pending; the poll that
+  // brings the level replaces the placeholder, so the new tabset is looked up
+  // in the remembered target, not in the settled element (the replaced
+  // placeholder). The name is dropped once the target has settled with its
+  // level in, or with nothing in it loading any more.
   var openTab = null;
   function activeTab(el){ var a = el && el.querySelector('.tabset nav a.contrast'); return a ? a.textContent.trim() : null; }
+  function loading(z){ return !z.querySelector('.region-explorer-region') && !!z.querySelector('[hx-trigger]'); }
   document.addEventListener('htmx:beforeSwap', function(e){
     var t = e.detail.target; if(!t || !t.closest || !t.closest('.region-explorer')) return;
-    if(t.querySelector('.tabset')) openTab = activeTab(t);
+    if(t.querySelector('.tabset')) openTab = {zone: t, name: activeTab(t), swapped: false};
   });
-  document.addEventListener('htmx:afterSettle', function(e){
-    var t = e.detail.target; if(!openTab || !t || !t.closest || !t.closest('.region-explorer')) return;
-    var name = openTab; openTab = null;
-    var links = t.querySelectorAll('.tabset nav a');
+  document.addEventListener('htmx:afterSwap', function(e){
+    if(openTab && e.detail.target === openTab.zone) openTab.swapped = true;
+  });
+  document.addEventListener('htmx:afterSettle', function(){
+    if(!openTab || !openTab.swapped) return;
+    var z = openTab.zone;
+    if(!z.isConnected){ openTab = null; return; }
+    var links = z.querySelectorAll('.tabset nav a');
+    if(!links.length){ if(!loading(z)) openTab = null; return; }
+    var name = openTab.name; openTab = null;
     for(var i = 0; i < links.length; i++){
       if(links[i].textContent.trim() === name){ if(!links[i].classList.contains('contrast')) links[i].click(); break; }
     }
@@ -1820,11 +1856,12 @@ end
              badge_label = "simulierte Daten", badge_class = "region-explorer-sim")
 
 A key figure: `label` above `value` in large type, `context` below it. A
-`simulated` figure carries `simulated_badge` ("simulated data" in English).
+`simulated` figure carries `simulated_badge` ("simulated data" in English)
+after its label, a space between them.
 """
 kpi_tile(label, value, context...; simulated = false, lang = _page_lang(), badge_label = _texts(lang).simulated,
          badge_class = "region-explorer-sim") =
-    h.article(class = "region-explorer-kpi")(h.small(label, simulated ? simulated_badge(badge_label; class = badge_class) : ""),
+    h.article(class = "region-explorer-kpi")(h.small(label, (simulated ? (" ", simulated_badge(badge_label; class = badge_class)) : ())...),
               h.p(value), h.small(context...))
 
 """

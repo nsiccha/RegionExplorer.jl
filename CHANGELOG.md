@@ -11,6 +11,25 @@ floor, for example `[compat] RegionExplorer = "0.1.1"`, so an environment that
 pins an older RegionExplorer commit is refused when it resolves instead of
 failing at run time.
 
+## 0.1.22
+
+- A zoom whose level is computed on demand, so that an HTMXObjects progress
+  placeholder answers it first, keeps the open tab, as a direct zoom does. The
+  layout script used to drop the tab's name when the placeholder settled, and
+  the level then opened on its first tab. It now waits until a tabset arrives
+  in the zoom target, or until nothing in it is loading any more.
+- `kpi_tile(...; simulated = true)` puts a space between the label and its
+  `simulated_badge`, so the tile no longer reads "Messortesimulierte Daten".
+  `explorer_assets()` now styles the badge, which had no style: a pill with an
+  amber border, its text in the colour around it (SQKM's look). An app that
+  added its own trailing space to the label, or its own `badge_class` and pill
+  style, can drop them.
+- `risk_inline` and `risk_badge` put a dot before the risk class in its colour:
+  red for high, amber for medium, green for low (SQKM's look, now in
+  `explorer_assets()`). Both now carry `data-risk-level`, which is `high`,
+  `mid` or `low` in every language and with custom `labels`; `data-risk` stays
+  the label.
+
 ## 0.1.21
 
 - `touch_hint` takes the language as a keyword, `touch_hint(; lang = :en)`, as
