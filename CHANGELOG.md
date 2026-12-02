@@ -11,6 +11,20 @@ floor, for example `[compat] RegionExplorer = "0.1.1"`, so an environment that
 pins an older RegionExplorer commit is refused when it resolves instead of
 failing at run time.
 
+## 0.1.23
+
+- Zoom-link table searches preserve control characters such as newlines and
+  tabs. Their action data now uses JSON serialization; previously those
+  characters made the browser's JSON parse fail.
+- `chart_click_script` treats plot IDs as data, including names such as
+  `__proto__` and `constructor`, and escapes string literals for embedding in
+  an HTML script. Reinstalling the script still updates routes without
+  adding listeners.
+- A chart action with both `table` and `open` expands a row only inside that
+  table. If the table or row is absent, it does nothing; previously it could
+  open a matching row in a different table. An action without `table` still
+  searches the page.
+
 ## 0.1.22
 
 - A zoom whose level is computed on demand, so that an HTMXObjects progress

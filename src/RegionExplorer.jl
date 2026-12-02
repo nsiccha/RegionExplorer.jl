@@ -1427,8 +1427,10 @@ breadcrumb(entries; target) = h.nav(aria_label = "breadcrumb", class = "region-e
     h.ul((h.li(i == length(entries) ? h.strong(e.text) : _zoom_link(e, target))
           for (i, e) in enumerate(entries))...))
 
-# Minimal JSON string literal for the data attribute above.
-_js_string(s) = "\"" * replace(string(s), "\\" => "\\\\", "\"" => "\\\"") * "\""
+# JSON strings for action attributes and script literals. JSON owns control
+# character escaping; escaping '<' also keeps a route id from closing an HTML
+# script element. The two Unicode separators stay safe in JavaScript strings.
+_js_string(s) = replace(AoV.JSON.json(string(s)), '<' => "\\u003c", '\u2028' => "\\u2028", '\u2029' => "\\u2029")
 
 # --- Chart clicks: update the table in place --------------------------------------
 
@@ -1474,21 +1476,19 @@ opens its page (Ctrl/Cmd-click). The script may sit in the page body: running
 it again (Back restores the body) updates the routes without adding listeners.
 """
 function chart_click_script(routes::AbstractDict)
-    entries = join(["    " * _js_string(k) * ": " * v for (k, v) in routes], ",\n")
+    entries = join(["  routes[" * _js_string(k) * "] = " * v * ";" for (k, v) in routes], "\n")
     return """
 (function(){
   var installed = window.regionExplorerRoutes;
-  var routes = installed || (window.regionExplorerRoutes = {});
-  var page = {
+  var routes = installed || (window.regionExplorerRoutes = Object.create(null));
 $(entries)
-  };
-  for(var id in page) routes[id] = page[id];
   if(installed) return;
   function esc(s){ return (window.CSS && CSS.escape) ? CSS.escape(String(s)) : String(s); }
   function openRow(table, key){
     var sel = 'tr[data-htmxo-leaf="' + esc(key) + '"]';
-    var r = (table && document.querySelector(table + ' ' + sel)) || document.querySelector(sel) ||
-            document.getElementById('row-' + key);
+    var root = table ? document.querySelector(table) : document;
+    var r = root && (root.querySelector(sel) || (table ?
+            root.querySelector('[id="' + esc('row-' + key) + '"]') : document.getElementById('row-' + key)));
     if(!r || r.getAttribute('aria-expanded') === 'true') return;
     var b = r.querySelector('button[aria-controls]'); (b || r).click();
   }
