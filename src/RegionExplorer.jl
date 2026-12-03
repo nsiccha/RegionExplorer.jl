@@ -82,14 +82,22 @@ function _group_thousands(digits::AbstractString)
     return join(parts, ".")
 end
 
-"German decimal: comma separator, thousands grouped with '.', true minus sign."
+"""
+German decimal: comma separator, thousands grouped with '.', true minus sign.
+Uses Float64 rounding and an Int128 scaled count. More than 38 decimal places
+throws OverflowError; a scaled count outside Int128 throws InexactError.
+"""
 function de_number(x; digits = 1)
     missingish(x) && return "–"
     # Integer digits, not `string(::Float64)`: that writes 1.0e6 from a million
     # on and 1.0e-5 below 1e-4.
     d = max(digits, 0)
-    n = round(Int128, abs(round(Float64(x); digits)) * 10^d)
-    ip, fp = divrem(n, Int128(10)^d)
+    # Use the same exact scale for multiplication and splitting. Machine-Int
+    # powers wrap from 10^19; checked Int128 scaling also refuses overflow
+    # beyond 10^38 instead of silently printing an unrelated number.
+    scale = foldl(Base.Checked.checked_mul, Iterators.repeated(Int128(10), d); init = Int128(1))
+    n = round(Int128, abs(round(Float64(x); digits)) * scale)
+    ip, fp = divrem(n, scale)
     minus = x < 0 && n > 0 ? "−" : ""     # no "−0" for a small negative value
     return minus * _group_thousands(string(ip)) * (d > 0 ? "," * lpad(string(fp), d, '0') : "")
 end
@@ -845,6 +853,7 @@ _label_point(g::AbstractDict) = _label_point(Val(Symbol(g["type"])), g)
 _label_point(::Val{:Point}, g) = (Float64(g["coordinates"][1]), Float64(g["coordinates"][2]))
 _label_point(::Val{:Polygon}, g) = first(_polygon_centroid(g["coordinates"]))
 function _label_point(::Val{:MultiPolygon}, g)
+    isempty(g["coordinates"]) && return (NaN, NaN)
     cs = [_polygon_centroid(p) for p in g["coordinates"]]
     return first(cs[argmax(last.(cs))])
 end
@@ -1161,11 +1170,13 @@ end
 
 Dot ranking of regions by `value` (one row per region, highest first): the
 friendly companion of a choropleth. Clickable (`POINTER`), with numbers in
-`lang` (German or English).
+`lang` (German or English). Accepts row and column Tables.jl sources, including
+`AlgebraOfVega.by_url` tables; the plot keeps the supplied data address.
 """
 function ranking(values; label, value, xlabel, ylabel, tooltip = Any[], color = "#2a78d6", lang = _page_lang())
-    labels = collect(getproperty(values, label))
-    order = labels[sortperm(collect(getproperty(values, value)); rev = true, by = v -> missingish(v) ? -Inf : v)]
+    cols = Tables.columns(values)
+    labels = collect(Tables.getcolumn(cols, label))
+    order = labels[sortperm(collect(Tables.getcolumn(cols, value)); rev = true, by = v -> missingish(v) ? -Inf : v)]
     return AoV.data(values) * AoV.mapping(value => xlabel, y = label => ylabel) *
            AoV.visual(AoV.Makie.Scatter; color, markersize = 9) *
            AoV.config(height = 22 * length(labels) + 40,
