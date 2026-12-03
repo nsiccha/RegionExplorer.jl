@@ -11,6 +11,21 @@ floor, for example `[compat] RegionExplorer = "0.1.1"`, so an environment that
 pins an older RegionExplorer commit is refused when it resolves instead of
 failing at run time.
 
+## 0.1.24
+
+- `ranking` accepts row and column Tables.jl sources, including
+  `AlgebraOfVega.by_url` tables. Sorting reads the Tables interface without
+  changing the input or replacing a supplied data address with inline rows.
+- Map labels skip an empty `MultiPolygon`, as they already skip an empty
+  `Polygon`, instead of failing while selecting its largest polygon.
+- `de_number` uses checked `Int128` decimal scaling. Requested digit counts
+  from 19 to 38 no longer wrap a machine integer and silently corrupt the
+  result. **Breaking:** counts above 38 now throw `OverflowError` instead of
+  wrapping; the scaled value must still fit `Int128` (`InexactError` otherwise).
+  Float64 rounding and the ordinary formatting rules are unchanged. Choose
+  digits appropriate to the input's precision; this is not arbitrary-precision
+  formatting.
+
 ## 0.1.23
 
 - Zoom-link table searches preserve control characters such as newlines and
