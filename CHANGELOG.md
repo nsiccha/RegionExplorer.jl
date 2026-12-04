@@ -11,6 +11,16 @@ floor, for example `[compat] RegionExplorer = "0.1.1"`, so an environment that
 pins an older RegionExplorer commit is refused when it resolves instead of
 failing at run time.
 
+## 0.1.25
+
+- `kpi_row` carries its own styles: a `<style>` before its tiles holds the
+  row's grid, the tiles' large values and the simulated-data badge. Key figures
+  now look the same on a page without a region explorer, with nothing added to
+  the head; before, they came out unstyled unless the head carried
+  `explorer_assets()` and with it the explorer's layout script. `explorer_assets()`
+  still includes these rules, for a `kpi_tile` or `simulated_badge` outside a
+  row. A page's Markdown and plain-text versions leave the style out.
+
 ## 0.1.24
 
 - `ranking` accepts row and column Tables.jl sources, including

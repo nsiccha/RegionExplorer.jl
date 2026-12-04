@@ -836,8 +836,23 @@ end
     # A row of tiles: the grid's class around the tiles, in order, each tile classed.
     row = sprint(show, "text/html", kpi_row(kpi_tile("Gemeinden", "10.786", "in 400 Kreisen"),
                                             kpi_tile("Messorte", "1.700", "simuliert"; simulated = true)))
-    @test startswith(row, "<div class=\"region-explorer-kpis\"><article class=\"region-explorer-kpi\">")
+    @test startswith(row, "<div class=\"region-explorer-kpis\"><style>")
+    @test occursin("</style><article class=\"region-explorer-kpi\">", row)
     @test count("<article class=\"region-explorer-kpi\">", row) == 2
+    # The row carries its own styles, so tiles look right on a page whose head has
+    # no explorer_assets() (snag regionexplorer-k-b336312e): the grid, the value's
+    # size and the badge's pill, once per row, with the CSS's `>` left unescaped.
+    @test count("<style>", row) == 1
+    @test occursin(".region-explorer-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr))", row)
+    @test occursin(".region-explorer-kpis>.region-explorer-kpi{margin:0}", row)
+    @test occursin(".region-explorer-kpi>p{font-size:1.4rem", row)
+    @test occursin(".region-explorer-sim{display:inline-block;", row)
+    # Text versions of the page read the figures, never the CSS.
+    for mime in ("text/markdown", "text/plain")
+        text = repr(mime, SemanticSection("Figures", Any[kpi_row(kpi_tile("Gemeinden", "10.786", "in 400 Kreisen"))]))
+        @test occursin("10.786", text) && occursin("Gemeinden", text)
+        @test !occursin("grid-template-columns", text) && !occursin("font-size", text)
+    end
     @test findfirst("Gemeinden", row).start < findfirst("Messorte", row).start
     @test occursin("<p>10.786</p>", row) && occursin("simulierte Daten", row)
     # The badge follows its label after a space: "Messorte" and the badge never
