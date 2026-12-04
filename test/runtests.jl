@@ -330,7 +330,13 @@ end
     @test !haskey(dotted[1]["encoding"], "color") && !haskey(dotted[1]["encoding"], "stroke")
     @test all(l -> l["mark"]["clip"] === true, dotted)
     # Adjacent cells stroked in their own colour (decision 0h703pw, AoV snag geoshape-strokec-3ca728d0): the same
-    # scale as the fill and no second legend, or the stroke paints another colour over every border.
+    # scale as the fill and no second legend, or the stroke paints another colour over every border. Since
+    # AoV 0.2.99 the stroke carries the fill's own scale and legend, which Vega-Lite merges into one colour bar
+    # (AoV snag vega6-continuous-b5f07f87); the hidden stroke legend and its domainMin/domainMax are gone.
+    # The stroke's legend is AoV's own, never hidden (`legend: null`); the fill's adds the compact labels, which
+    # the merged bar shows (AoV's vendored Vega-Lite 6.5 writes "10 Tsd." whichever of the two carries them).
+    # The labels stay on the fill alone: before 0.2.99 AoV gave a stroke on the fill's column its one-colour-bar
+    # workaround only when the stroke had no legend of its own (AoV 738d210).
     scale = (; colormap = :viridis, colorrange = (0.0, 3.0))
     seamless = lowered(choropleth(vals, units; color, stroke = :fill, strokeWidth = 0.7, color_scale = scale,
                                   context = (neighbours, level), outline = region))["layer"]
@@ -339,8 +345,10 @@ end
     fillscale, strokescale = cellenc["color"]["scale"], cellenc["stroke"]["scale"]
     @test fillscale["scheme"] == strokescale["scheme"] == "viridis"
     @test fillscale["clamp"] === strokescale["clamp"] === true
-    @test fillscale["domain"] == [strokescale["domainMin"], strokescale["domainMax"]] == [0.0, 3.0]
-    @test cellenc["stroke"]["legend"] === nothing && haskey(cellenc["color"], "legend")
+    @test strokescale == fillscale && fillscale["domain"] == [0.0, 3.0]
+    filllegend, strokelegend = cellenc["color"]["legend"], cellenc["stroke"]["legend"]
+    @test strokelegend isa AbstractDict && filllegend["labelExpr"] == RegionExplorer._compact_legend_labels(:de)
+    @test Dict(strokelegend) == Dict(k => v for (k, v) in filllegend if k != "labelExpr")
     @test !haskey(seamless[2]["mark"], "stroke") && seamless[2]["mark"]["strokeWidth"] == 0.7
     # A translucent neighbour stroked in its own colour would double at every border.
     @test seamless[1]["mark"]["fill"] == "rgba(128,128,128,0.3)" && seamless[1]["mark"]["strokeWidth"] == 0
