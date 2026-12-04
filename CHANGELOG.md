@@ -11,6 +11,15 @@ floor, for example `[compat] RegionExplorer = "0.1.1"`, so an environment that
 pins an older RegionExplorer commit is refused when it resolves instead of
 failing at run time.
 
+## 0.1.26
+
+- `de_text(x; empty = "–")` writes an optional text field: the dash that
+  `de_number` writes for a missing number when `x` is `missing`, `nothing`, a
+  non-finite float, or a string that is empty or only whitespace, else the
+  string as given. A number or any other non-text value is an `ArgumentError`
+  naming `de_number` / `format_date`. It replaces app-local fallbacks such as
+  `isempty(x) ? "–" : x`.
+
 ## 0.1.25
 
 - `kpi_row` carries its own styles: a `<style>` before its tiles holds the

@@ -13,7 +13,7 @@ import GeometryOps as GO
 import SpecialFunctions
 import Tables
 
-export missingish, de_number, de_int, de_percent, de_signed_percent,
+export missingish, de_text, de_number, de_int, de_percent, de_signed_percent,
     de_compact, de_compact_interval, de_compact_estimate, estimate_lines, url_base, assets_prefix, risk_level, risk_inline, risk_badge, numcell,
     simulated_badge, GERMAN, ENGLISH, POINTER, captioned, merge_features_by_key,
     geo_subset, frame_box, frame_neighbours, cell_boxes, cell_box_table, choropleth, ranking, funnel, funnel_limits, Column, explorer_table, zoom_links, zoom_link, switch_pills, breadcrumb,
@@ -23,6 +23,21 @@ export missingish, de_number, de_int, de_percent, de_signed_percent,
 # --- Missing values ---------------------------------------------------------
 
 missingish(x) = ismissing(x) || x === nothing || (x isa AbstractFloat && !isfinite(x))
+
+"""
+    de_text(x; empty = "–")
+
+An optional text as a page shows it: `empty` (the dash `de_number` writes for a
+missing number) when `x` is missing (`missingish`) or a string that is empty or
+only whitespace, else the string itself. Any other value is an
+`ArgumentError`: a number goes through `de_number`/`de_int`/`de_percent`, a
+date through HTMXObjects' `format_date`, so nothing is written as `1.5e6`.
+"""
+de_text(x; empty = "–") = missingish(x) ? empty :
+    throw(ArgumentError(string("de_text writes text; got ", repr(x), " (", typeof(x), "). Write a number with ",
+                               "de_number, de_int or de_percent and a date with format_date; pass `string(x)` ",
+                               "only for a value whose `string` is the text to show")))
+de_text(x::AbstractString; empty = "–") = all(isspace, x) ? empty : String(x)
 
 # --- The page's language --------------------------------------------------------
 

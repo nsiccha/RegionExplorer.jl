@@ -23,6 +23,20 @@ using AlgebraOfVega
     @test de_signed_percent(-0.05) == "−5 %"
     @test missingish(missing) && missingish(nothing) && missingish(NaN)
     @test !missingish(0.0)
+    # An optional text: the same dash as a missing number when there is none.
+    @test de_text(missing) == de_text(nothing) == de_text(NaN) == de_number(missing) == "–"
+    @test de_text("") == de_text("  \n\t") == "–"
+    @test de_text("Universität Bonn") == "Universität Bonn"
+    @test de_text(" Bonn ") == " Bonn "          # text is shown as given, not trimmed
+    @test de_text(SubString("Bonn, Köln", 1, 4)) isa String
+    @test de_text(SubString("Bonn, Köln", 1, 4)) == "Bonn"
+    @test de_text(""; empty = "keine Angabe") == "keine Angabe"
+    @test de_text(missing; empty = "") == ""
+    @test de_text(join(String[], ", ")) == "–"  # an empty list joined
+    # A number or a date is not text: string(1.5e6) would write "1.5e6".
+    @test_throws ArgumentError de_text(1.5e6)
+    @test_throws ArgumentError de_text(42)
+    @test_throws ArgumentError de_text(:bonn)
 end
 
 @testset "German dates and times on charts" begin
