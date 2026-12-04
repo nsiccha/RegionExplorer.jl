@@ -1,6 +1,6 @@
 name = "RegionExplorer"
 uuid = "996b4b39-c76f-4245-bb50-b88788535eee"
-version = "0.1.26"
+version = "0.1.27"
 
 [deps]
 AlgebraOfVega = "a2420894-485a-4f42-a4fc-c4323ec6fb2b"

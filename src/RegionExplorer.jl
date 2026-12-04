@@ -316,8 +316,25 @@ risk_badge(p; class = "region-explorer-risk", lang = _page_lang(), kwargs...) = 
 
 _splat(x) = x isa Tuple ? x : (x,)
 
-"Table cell carrying its numeric sort value (empty when missing)."
-numcell(text, value) = h.td(_splat(text)...; data_sort_value = missingish(value) ? "" : string(Float64(value)))
+"""
+    numcell(text, value)
+
+A table cell that shows `text` and stands for the number `value`: it sorts by
+`value` (`data-sort-value`), and the table's ⬇ CSV writes `value` itself
+(`data-htmxo-number`: `0.123`, `1234`) instead of the shown text (`12,3 %`,
+`1.234`); HTMXObjects right-aligns it as a number cell. A missing value
+(`missing`, `nothing`, NaN, ±Inf) leaves both empty.
+"""
+numcell(text, value) = missingish(value) ?
+    h.td(_splat(text)...; data_sort_value = "", data_htmxo_number = "") :
+    h.td(_splat(text)...; data_sort_value = string(Float64(value)), data_htmxo_number = _exact_number(value))
+
+# The number a CSV writes, as HTMXObjects' `number_cell` writes it: an integer
+# as itself (`true`/`false` as 1/0, as it sorts), any other real in Julia's
+# shortest round-trip form.
+_exact_number(x::Integer) = string(x)
+_exact_number(x::Bool) = string(Int(x))
+_exact_number(x::Real) = string(Float64(x))
 
 # --- Simulated-data labelling -------------------------------------------------
 
@@ -1547,10 +1564,13 @@ end
     Column(label; cell, value=nothing, help=nothing, summary=nothing, sort_keys=())
 
 One column of an `explorer_table`. `cell(row)` renders the row's content (a
-string, a node or a tuple of them); `value(row)` is its numeric sort value
-(`nothing` sorts by the text). `summary` is the column's value in a group row,
-an HTMXObjects `ColumnSummary` (`:sum`, `:mean`, `:ratio`, …) that the browser
-recomputes for every grouping. `help` explains the column in its header (ⓘ).
+string, a node or a tuple of them); `value(row)` is the number the cell stands
+for. A column with a `value` sorts by it, writes it into the table's ⬇ CSV as
+an exact number (`0.123`, not `12,3 %`; an empty field when missing) and is
+right-aligned (`numcell`); without one it sorts and exports its text. `summary`
+is the column's value in a group row, an HTMXObjects `ColumnSummary` (`:sum`,
+`:mean`, `:ratio`, …) that the browser recomputes for every grouping. `help`
+explains the column in its header (ⓘ).
 
 `sort_keys` gives a cell that combines several quantities (an estimate with its
 interval, `estimate_lines`: `440 Tsd.` over `(410–480 Tsd.)`) several sort orders, picked from a `▾`

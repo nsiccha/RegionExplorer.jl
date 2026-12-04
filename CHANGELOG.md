@@ -11,6 +11,18 @@ floor, for example `[compat] RegionExplorer = "0.1.1"`, so an environment that
 pins an older RegionExplorer commit is refused when it resolves instead of
 failing at run time.
 
+## 0.1.27
+
+- A `Column` with a `value`, and every `numcell(text, value)`, is now a number
+  cell for the table: besides sorting by `value` (`data-sort-value`), the ⬇ CSV
+  download writes `value` itself (`data-htmxo-number`: `0.123` and `1234`, not
+  the shown `12,3 %` and `1.234`; an empty field when the value is missing), and
+  HTMXObjects right-aligns the column and its header like its own number
+  columns. `true`/`false` write `1`/`0`. Sorting, the shown text and search are
+  unchanged. A cell that shows more than its value (a rank over its interval, a
+  word) now exports only the value: give an estimate with its interval
+  `sort_keys` instead, or drop `value` to export the text.
+
 ## 0.1.26
 
 - `de_text(x; empty = "–")` writes an optional text field: the dash that
