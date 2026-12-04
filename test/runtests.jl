@@ -786,6 +786,21 @@ end
                                                  detail_url, groupings, group_by = ["Kreis"])))
     flat = html(explorer_table(rows; columns, key = r -> r.id, id = "t-flat", detail_url))
     @test occursin("Kita B", flat) && occursin("–", flat)
+    # A column with a `value` is a number cell: the ⬇ CSV writes the exact value,
+    # not the German text, and a missing one an empty field (snag
+    # explorer-table-n-7a0c4d8b). The flat table has no group sums, which carry
+    # the attribute too.
+    @test occursin("data-htmxo-number=\"10\"", flat) && occursin("data-htmxo-number=\"30\"", flat)
+    @test occursin(r"<td[^>]*data-htmxo-number=\"\"[^>]*>–</td>", flat)
+    @test !occursin("data-htmxo-number", html(RegionExplorer._cell(columns[1], rows[1])))
+    share = html(numcell("12,3 %", 0.123))
+    @test occursin("data-sort-value=\"0.123\"", share) && occursin("data-htmxo-number=\"0.123\"", share)
+    @test occursin("data-htmxo-number=\"1234\"", html(numcell("1.234", 1234)))
+    @test occursin("data-htmxo-number=\"1\"", html(numcell("ja", true)))
+    for v in (missing, nothing, NaN, Inf)
+        c = html(numcell("–", v))
+        @test occursin("data-sort-value=\"\"", c) && occursin("data-htmxo-number=\"\"", c)
+    end
 end
 
 @testset "Explorer table: several sort orders for one column" begin

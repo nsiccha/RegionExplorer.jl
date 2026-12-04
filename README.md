@@ -218,7 +218,8 @@ an interval of zero width is an exact value, written once in full ("1.397.680").
 three in one unit and at that place: "1,40 Mio. (1,37–1,43 Mio.)".
 `estimate_lines(est, lo, hi)` is the same as a table cell: the estimate, and
 under it the interval in small type, neither broken in a narrow column. A table
-cell keeps the exact value as its sort key (`numcell(de_compact(x), x)`).
+cell keeps the exact value as its sort key and as the number the table's ⬇ CSV
+writes (`numcell(de_compact(x), x)`; a `Column`'s `value` does the same).
 
 ### An estimate column sorts by each part
 
