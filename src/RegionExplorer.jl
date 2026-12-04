@@ -1667,6 +1667,19 @@ function region_body(map, view; nav = (), view_id = "region-explorer-view", lang
             h.div(id = view_id, class = "region-explorer-view")(view)))
 end
 
+# A `kpi_row` fits as many tiles side by side as are at least 220 px wide; a
+# tile in it drops Pico's article margin, the grid's gap spaces them. A
+# `simulated_badge` is a pill with an amber border, its text in the colour
+# around it (in a table row's label button Pico makes that the inverse colour;
+# SQKM's look). Every `kpi_row` carries these rules itself, so key figures look
+# the same on a page without `explorer_assets()` (snag regionexplorer-k-b336312e).
+const _KPI_CSS = """
+.region-explorer-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:1rem;margin:1rem 0}
+.region-explorer-kpis>.region-explorer-kpi{margin:0}
+.region-explorer-kpi>p{font-size:1.4rem;margin:.2rem 0}
+.region-explorer-sim{display:inline-block;font-size:.7em;font-weight:600;vertical-align:middle;padding:.1em .6em;border-radius:1em;border:1px solid #fab219;color:inherit;white-space:nowrap}
+"""
+
 # The layout modes and `switch_pills` share one pill look. The shown view is
 # filled in the text colour (Pico's contrast tokens, which Pico does not rewrite
 # on a button), never in Pico's primary blue (user direction 0zg2xyu).
@@ -1676,11 +1689,9 @@ end
 # place. An `estimate_lines` cell puts its interval under the estimate by CSS,
 # not a `<br>`, so the table's search and CSV read the cell as one line; neither
 # part breaks inside (a narrow column broke "2,27 Mio. (2,18–2,37 Mio.)" over
-# five lines). A `kpi_row` fits as many tiles side by side as are at least
-# 220 px wide; a tile in it drops Pico's article margin, the grid's gap spaces
-# them. A `simulated_badge` is a pill with an amber border, its text in the
-# colour around it (in a table row's label button Pico makes that the inverse
-# colour), and a risk class has a dot before it in its colour (SQKM's looks).
+# five lines). A risk class has a dot before it in its colour (SQKM's look).
+# The key-figure rules (`_KPI_CSS`) are in the layout too, for a `kpi_tile` or a
+# `simulated_badge` outside a `kpi_row`.
 const _LAYOUT_CSS = """
 p:is(.region-explorer-modes,.region-explorer-switch){display:flex;flex-wrap:wrap;align-items:center;gap:.3rem;margin-bottom:.5rem}
 p:is(.region-explorer-modes,.region-explorer-switch)>small{margin-right:.2rem}
@@ -1706,11 +1717,7 @@ a[data-region-zoom][aria-current]{font-weight:600}
 .region-explorer[data-region-layout="ansicht"] .region-explorer-grid{grid-template-columns:minmax(0,1fr)}
 .region-explorer-estimate>*{white-space:nowrap}
 .region-explorer-estimate>small{display:block}
-.region-explorer-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:1rem;margin:1rem 0}
-.region-explorer-kpis>.region-explorer-kpi{margin:0}
-.region-explorer-kpi>p{font-size:1.4rem;margin:.2rem 0}
-.region-explorer-sim{display:inline-block;font-size:.7em;font-weight:600;vertical-align:middle;padding:.1em .6em;border-radius:1em;border:1px solid #fab219;color:inherit;white-space:nowrap}
-.region-explorer-risk::before{content:"●";content:"●" / "";margin-right:.35em;color:var(--region-explorer-risk-color,currentColor)}
+$(_KPI_CSS).region-explorer-risk::before{content:"●";content:"●" / "";margin-right:.35em;color:var(--region-explorer-risk-color,currentColor)}
 .region-explorer-risk[data-risk-level="high"]{--region-explorer-risk-color:#d03b3b}
 .region-explorer-risk[data-risk-level="mid"]{--region-explorer-risk-color:#fab219}
 .region-explorer-risk[data-risk-level="low"]{--region-explorer-risk-color:#0ca30c}
@@ -1868,7 +1875,8 @@ end
 
 A key figure: `label` above `value` in large type, `context` below it. A
 `simulated` figure carries `simulated_badge` ("simulated data" in English)
-after its label, a space between them.
+after its label, a space between them. Put tiles in a `kpi_row` (a row of one
+for a single figure): the row brings their styles to any page.
 """
 kpi_tile(label, value, context...; simulated = false, lang = _page_lang(), badge_label = _texts(lang).simulated,
          badge_class = "region-explorer-sim") =
@@ -1879,10 +1887,12 @@ kpi_tile(label, value, context...; simulated = false, lang = _page_lang(), badge
     kpi_row(tiles...)
 
 A row of `kpi_tile`s: as many side by side as fit at 220 px or more each,
-wrapping onto further rows, each tile as wide as the others. The layout comes
-with `explorer_assets()`.
+wrapping onto further rows, each tile as wide as the others. The row carries
+its own styles (the grid, the tiles' large values, the simulated-data badge) in
+a `<style>` before its tiles, so it looks the same on any page, with or without
+`explorer_assets()` in the head. Text versions of the page leave the style out.
 """
-kpi_row(tiles...) = h.div(class = "region-explorer-kpis")(tiles...)
+kpi_row(tiles...) = h.div(class = "region-explorer-kpis")(h.style(HTMXObjects.Raw(_KPI_CSS)), tiles...)
 
 # --- Page shell -------------------------------------------------------------------
 
