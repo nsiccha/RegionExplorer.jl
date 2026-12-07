@@ -1719,6 +1719,11 @@ in `lang` ("Karte 42 %", in English "Map 42%").
 leaving the map as it is. Outside `explorer_layout` (a zoom route opened as a
 page) it keeps the same layout at the default split, so the map, which stays in
 view while the page scrolls, never covers the view.
+
+In a window at most 600 px wide (a phone held upright) the map stands above the
+view instead, both the full width, without the divider, and the map scrolls
+with the page. Wider windows, a phone's desktop view (980 px) among them, keep
+the two columns.
 """
 function region_body(map, view; nav = (), view_id = "region-explorer-view", lang = _page_lang())
     words = _texts(lang)
@@ -1758,6 +1763,18 @@ const _KPI_CSS = """
 # five lines). A risk class has a dot before it in its colour (SQKM's look).
 # The key-figure rules (`_KPI_CSS`) are in the layout too, for a `kpi_tile` or a
 # `simulated_badge` outside a `kpi_row`.
+# In a window at most `_PHONE_WIDTH` px wide the grid is one column: the map
+# above the view, no divider, and the map not sticky, since in one column it
+# would cover the view while the reader scrolls it. Beside the view, the map's
+# 220 px minimum left a 390 px phone's table 112 px, its place names broken
+# letter by letter (snag explorer-layout-aae768be, Portfolio). 600 px is where
+# Portfolio's phone view starts, the one consumer with one, so the explorer
+# changes with the page around it. A media query, not a container query: it
+# never changes a desktop page, whatever box an app puts the explorer in, and
+# it needs no `container-type`, which would collapse an explorer in a box that
+# takes its width from its content. These rules follow the ones they override,
+# which have the same specificity.
+const _PHONE_WIDTH = 600
 const _LAYOUT_CSS = """
 p:is(.region-explorer-modes,.region-explorer-switch){display:flex;flex-wrap:wrap;align-items:center;gap:.3rem;margin-bottom:.5rem}
 p:is(.region-explorer-modes,.region-explorer-switch)>small{margin-right:.2rem}
@@ -1781,6 +1798,7 @@ a[data-region-zoom][aria-current]{font-weight:600}
 .region-explorer[data-region-layout="ansicht"] .region-explorer-map,
 .region-explorer[data-region-layout="ansicht"] .region-explorer-divider{display:none}
 .region-explorer[data-region-layout="ansicht"] .region-explorer-grid{grid-template-columns:minmax(0,1fr)}
+@media (max-width:$(_PHONE_WIDTH)px){.region-explorer-grid{grid-template-columns:minmax(0,1fr)}.region-explorer-divider{display:none}.region-explorer-map{position:static}}
 .region-explorer-estimate>*{white-space:nowrap}
 .region-explorer-estimate>small{display:block}
 $(_KPI_CSS).region-explorer-risk::before{content:"●";content:"●" / "";margin-right:.35em;color:var(--region-explorer-risk-color,currentColor)}
