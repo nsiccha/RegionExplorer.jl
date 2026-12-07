@@ -11,6 +11,21 @@ floor, for example `[compat] RegionExplorer = "0.1.1"`, so an environment that
 pins an older RegionExplorer commit is refused when it resolves instead of
 failing at run time.
 
+## 0.1.29
+
+- In a window at most 600 px wide (a phone held upright), `region_body` puts
+  the map above the view, both the full width, hides the divider, and lets the
+  map scroll with the page instead of staying in view, where it would cover the
+  view. Before, the map kept its 220 px minimum beside the view at every width:
+  on a 390 px phone a table in the view was 112 px wide, its place names broken
+  letter by letter. Wider windows are unchanged, a phone browser's desktop view
+  (980 px) included, and so are the layout modes: "Nur Karte" and "Nur
+  Ansicht" show one part at every width. An app that stacks the explorer with
+  its own rule (Portfolio's caesium article) can drop it once it requires
+  0.1.29; an app that wants another width writes its own `@media` rule for
+  `.region-explorer-grid`, `.region-explorer-divider` and
+  `.region-explorer-map`.
+
 ## 0.1.28
 
 - `de_compact`, `de_compact_interval`, `de_compact_estimate`, `estimate_lines`

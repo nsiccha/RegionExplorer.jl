@@ -774,6 +774,15 @@ end
     # scroll anchor, and the target keeps its height while a progress
     # placeholder stands in for the new level (snag a-zoom-throws-th-308e7682).
     @test occursin(".region-explorer-body{overflow-anchor:none}", assets)
+    # In a phone-wide window the map stands above the view, without the divider,
+    # and scrolls with the page, so it cannot cover the view; beside it, a 390 px
+    # phone's table got 112 px (snag explorer-layout-aae768be). The rules follow
+    # the two-column ones they override, which have the same specificity.
+    phone = "@media (max-width:600px){.region-explorer-grid{grid-template-columns:minmax(0,1fr)}" *
+            ".region-explorer-divider{display:none}.region-explorer-map{position:static}}"
+    @test occursin(phone, assets)
+    @test findfirst(phone, assets).start > findfirst(".region-explorer-map{position:sticky", assets).start
+    @test findfirst(phone, assets).start > findfirst(".region-explorer-grid{display:grid", assets).start
     # An estimate_lines cell: the interval under the estimate, neither part broken.
     @test occursin(".region-explorer-estimate>*{white-space:nowrap}", assets)
     @test occursin(".region-explorer-estimate>small{display:block}", assets)
