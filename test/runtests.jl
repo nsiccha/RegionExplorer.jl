@@ -64,83 +64,91 @@ end
 
 @testset "Compact German numbers" begin
     # two significant digits, never cutting the unit's whole part; whole numbers below 10.000
-    @test de_compact(76_200) == "76 Tsd."
-    @test de_compact(263_456) == "263 Tsd."
-    @test de_compact(12_345) == "12 Tsd."
-    @test de_compact(1_682_946) == "1,7 Mio."
-    @test de_compact(2.3e9) == "2,3 Mrd."
-    @test de_compact(1.5e12) == "1.500 Mrd."
+    @test de_compact(76_200) == "76\u00a0Tsd."
+    @test de_compact(263_456) == "263\u00a0Tsd."
+    @test de_compact(12_345) == "12\u00a0Tsd."
+    @test de_compact(1_682_946) == "1,7\u00a0Mio."
+    @test de_compact(2.3e9) == "2,3\u00a0Mrd."
+    @test de_compact(1.5e12) == "1,5\u00a0Bio."
+    @test de_compact(999.7e9) == "1,0\u00a0Bio."
     @test de_compact(9_870) == "9.870"
     @test de_compact(5) == "5"
     @test de_compact(0) == "0"
-    @test de_compact(-76_200) == "−76 Tsd."
+    @test de_compact(-76_200) == "−76\u00a0Tsd."
     @test de_compact(missing) == "–"
     @test de_compact(NaN) == "–"
     # rounding that reaches the next unit, or the threshold, writes that unit
-    @test de_compact(999_700) == "1,0 Mio."
-    @test de_compact(999_400) == "999 Tsd."
-    @test de_compact(9_999.6) == "10 Tsd."
-    @test de_compact(1_682_946; sigdigits = 3) == "1,68 Mio."
-    @test de_compact(1_500; from = 1_000) == "1,5 Tsd."
-    @test de_compact(12_345; sigdigits = 9) == "12,345 Tsd."   # never finer than whole units
+    @test de_compact(999_700) == "1,0\u00a0Mio."
+    @test de_compact(999_400) == "999\u00a0Tsd."
+    @test de_compact(9_999.6) == "10\u00a0Tsd."
+    @test de_compact(1_682_946; sigdigits = 3) == "1,68\u00a0Mio."
+    @test de_compact(1_500; from = 1_000) == "1,5\u00a0Tsd."
+    @test de_compact(12_345; sigdigits = 9) == "12,345\u00a0Tsd."   # never finer than whole units
     @test_throws ArgumentError de_compact(76_200; sigdigits = 0)
+    # The unit words, after a no-break space, and the threshold are HTMXObjects'
+    # German table texts: where the rounding is the same, a table's compact
+    # number and de_compact read alike.
+    @test RegionExplorer._DE_TABLE_TEXTS.compact_from == table_texts(:de).compact_from == 10_000
+    for x in (76_200, 263_456, 12_345, 1_682_946, 2.3e9, 2.3e12, -76_200, 999_700, 9_870)
+        @test (x, de_compact(x)) == (x, format_number(x; compact = true, texts = table_texts(:de)))
+    end
     # an uncertainty's decade sets the last digit
-    @test de_compact(76_200; sd = 11_000) == "80 Tsd."
-    @test de_compact(76_200; sd = 3_000) == "76 Tsd."
-    @test de_compact(1_682_946; sd = 30_000) == "1,68 Mio."
-    @test de_compact(9_000; sd = 11_000) == "10 Tsd."
-    @test de_compact(76_200; sd = missing) == "76 Tsd."
+    @test de_compact(76_200; sd = 11_000) == "80\u00a0Tsd."
+    @test de_compact(76_200; sd = 3_000) == "76\u00a0Tsd."
+    @test de_compact(1_682_946; sd = 30_000) == "1,68\u00a0Mio."
+    @test de_compact(9_000; sd = 11_000) == "10\u00a0Tsd."
+    @test de_compact(76_200; sd = missing) == "76\u00a0Tsd."
     # intervals: the unit once, both bounds rounded at the same place, without an
     # sd at the decade of the sd a 95 % interval of that width has
-    @test de_compact_interval(60_100, 103_000) == "60–100 Tsd."
-    @test de_compact_interval(20_100, 36_700) == "20–37 Tsd."
-    @test de_compact_interval(900_000, 1_200_000) == "0,90–1,20 Mio."
-    @test de_compact_interval(9_000, 12_000) == "9,0–12,0 Tsd."
+    @test de_compact_interval(60_100, 103_000) == "60–100\u00a0Tsd."
+    @test de_compact_interval(20_100, 36_700) == "20–37\u00a0Tsd."
+    @test de_compact_interval(900_000, 1_200_000) == "0,90–1,20\u00a0Mio."
+    @test de_compact_interval(9_000, 12_000) == "9,0–12,0\u00a0Tsd."
     @test de_compact_interval(850, 1_200) == "850–1.200"
-    @test de_compact_interval(60_100, 103_000; sd = 11_000) == "60–100 Tsd."
+    @test de_compact_interval(60_100, 103_000; sd = 11_000) == "60–100\u00a0Tsd."
     @test de_compact_interval(missing, 5) == "–"
     # a narrow interval keeps its width (snag writing-an-estim-a1af4244: was "1,4–1,4 Mio.")
-    @test de_compact_interval(1_366_534, 1_428_887) == "1,37–1,43 Mio."
-    @test de_compact_interval(1_366_534, 1_428_887; sd = 15_900) == "1,37–1,43 Mio."
-    @test de_compact_interval(10_100, 10_400) == "10,10–10,40 Tsd."
+    @test de_compact_interval(1_366_534, 1_428_887) == "1,37–1,43\u00a0Mio."
+    @test de_compact_interval(1_366_534, 1_428_887; sd = 15_900) == "1,37–1,43\u00a0Mio."
+    @test de_compact_interval(10_100, 10_400) == "10,10–10,40\u00a0Tsd."
     # two different bounds never read the same, even with an sd wider than the interval
-    @test de_compact_interval(1_390_000, 1_410_000; sd = 100_000) == "1,39–1,41 Mio."
-    @test de_compact_interval(10_100.2, 10_100.7) == "10,100–10,101 Tsd."   # never finer than whole units
+    @test de_compact_interval(1_390_000, 1_410_000; sd = 100_000) == "1,39–1,41\u00a0Mio."
+    @test de_compact_interval(10_100.2, 10_100.7) == "10,100–10,101\u00a0Tsd."   # never finer than whole units
     # zero width: an exact value, once and in full
     @test de_compact_interval(1_397_680, 1_397_680) == "1.397.680"
     # an estimate with its interval: one unit, one rounding place
-    @test de_compact_estimate(1_397_680, 1_366_534, 1_428_887) == "1,40 Mio. (1,37–1,43 Mio.)"
-    @test de_compact_estimate(1_397_680, 1_366_534, 1_428_887; sd = 15_900) == "1,40 Mio. (1,37–1,43 Mio.)"
-    @test de_compact_estimate(990_000, 950_000, 1_030_000) == "0,99 Mio. (0,95–1,03 Mio.)"
-    @test de_compact_estimate(76_200, 60_100, 103_000) == "80 Tsd. (60–100 Tsd.)"
-    @test de_compact_estimate(22_300, 13_000, 34_000) == "22 Tsd. (13–34 Tsd.)"
+    @test de_compact_estimate(1_397_680, 1_366_534, 1_428_887) == "1,40\u00a0Mio. (1,37–1,43\u00a0Mio.)"
+    @test de_compact_estimate(1_397_680, 1_366_534, 1_428_887; sd = 15_900) == "1,40\u00a0Mio. (1,37–1,43\u00a0Mio.)"
+    @test de_compact_estimate(990_000, 950_000, 1_030_000) == "0,99\u00a0Mio. (0,95–1,03\u00a0Mio.)"
+    @test de_compact_estimate(76_200, 60_100, 103_000) == "80\u00a0Tsd. (60–100\u00a0Tsd.)"
+    @test de_compact_estimate(22_300, 13_000, 34_000) == "22\u00a0Tsd. (13–34\u00a0Tsd.)"
     @test de_compact_estimate(490, 420, 610) == "490 (420–610)"
     @test de_compact_estimate(1_397_680, 1_397_680, 1_397_680) == "1.397.680"
-    @test de_compact_estimate(76_200, missing, 103_000) == "76 Tsd."
+    @test de_compact_estimate(76_200, missing, 103_000) == "76\u00a0Tsd."
     @test de_compact_estimate(missing, 60_100, 103_000) == "–"
     # As a table cell: the estimate over the interval, the same texts as
     # de_compact_estimate (snag writing-estimate-935fa952).
     cell = sprint(show, "text/html", estimate_lines(2_270_000, 2_180_000, 2_370_000))
-    @test cell == "<span class=\"region-explorer-estimate\"><span>2,27 Mio.</span> <small>(2,18–2,37 Mio.)</small></span>"
+    @test cell == "<span class=\"region-explorer-estimate\"><span>2,27\u00a0Mio.</span> <small>(2,18–2,37\u00a0Mio.)</small></span>"
     for (est, lo, hi) in ((1_397_680, 1_366_534, 1_428_887), (979_463, 979_125, 1_009_172), (8_957, 7_426, 10_681),
                           (76_200, 60_100, 103_000), (490, 420, 610), (-1_200, -2_500, 300))
         text = replace(sprint(show, "text/html", estimate_lines(est, lo, hi)), r"<[^>]*>" => "")
         @test text == de_compact_estimate(est, lo, hi)
     end
     @test sprint(show, "text/html", estimate_lines(1_397_680, 1_366_534, 1_428_887; sd = 1_000)) ==
-          "<span class=\"region-explorer-estimate\"><span>1,398 Mio.</span> <small>(1,367–1,429 Mio.)</small></span>"
+          "<span class=\"region-explorer-estimate\"><span>1,398\u00a0Mio.</span> <small>(1,367–1,429\u00a0Mio.)</small></span>"
     # Without an interval the cell is the number alone.
     @test estimate_lines(1_397_680, 1_397_680, 1_397_680) == "1.397.680"
-    @test estimate_lines(76_200, missing, 103_000) == "76 Tsd."
+    @test estimate_lines(76_200, missing, 103_000) == "76\u00a0Tsd."
     @test estimate_lines(missing, 60_100, 103_000) == "–"
     # A negative bound makes the range a "bis" range, as HTMXObjects'
     # format_interval writes it: a dash after a minus sign reads as one more
     # minus ("−60–30 Tsd.").
-    @test de_compact_interval(-61_000, 30_000) == "−60 bis 30 Tsd."
-    @test de_compact_interval(-61_000, -25_000) == "−61 bis −25 Tsd."
-    @test de_compact_estimate(-42_000, -61_000, -25_000) == "−42 Tsd. (−61 bis −25 Tsd.)"
+    @test de_compact_interval(-61_000, 30_000) == "−60 bis 30\u00a0Tsd."
+    @test de_compact_interval(-61_000, -25_000) == "−61 bis −25\u00a0Tsd."
+    @test de_compact_estimate(-42_000, -61_000, -25_000) == "−42\u00a0Tsd. (−61 bis −25\u00a0Tsd.)"
     @test sprint(show, "text/html", estimate_lines(-42_000, -61_000, -25_000)) ==
-          "<span class=\"region-explorer-estimate\"><span>−42 Tsd.</span> <small>(−61 bis −25 Tsd.)</small></span>"
+          "<span class=\"region-explorer-estimate\"><span>−42\u00a0Tsd.</span> <small>(−61 bis −25\u00a0Tsd.)</small></span>"
 end
 
 @testset "URL helpers" begin
@@ -333,10 +341,11 @@ end
     # scale as the fill and no second legend, or the stroke paints another colour over every border. Since
     # AoV 0.2.99 the stroke carries the fill's own scale and legend, which Vega-Lite merges into one colour bar
     # (AoV snag vega6-continuous-b5f07f87); the hidden stroke legend and its domainMin/domainMax are gone.
-    # The stroke's legend is AoV's own, never hidden (`legend: null`); the fill's adds the compact labels, which
-    # the merged bar shows (AoV's vendored Vega-Lite 6.5 writes "10 Tsd." whichever of the two carries them).
-    # The labels stay on the fill alone: before 0.2.99 AoV gave a stroke on the fill's column its one-colour-bar
-    # workaround only when the stroke had no legend of its own (AoV 738d210).
+    # The fill's legend adds the compact labels, which the one bar shows. The labels stay on the fill alone:
+    # before 0.2.99 AoV gave a stroke on the fill's column its one-colour-bar workaround only when the stroke
+    # had no legend of its own (AoV 738d210). From AoV 0.2.99 to 0.2.132 the stroke kept the fill's legend
+    # without the labels (Vega-Lite 6.5 writes "10 Tsd." whichever of the two carries them); from 0.2.133 AoV
+    # draws the bar once by giving such a stroke no legend (`legend: null`, AoV snag rendered-portfol-820ec3a2).
     scale = (; colormap = :viridis, colorrange = (0.0, 3.0))
     seamless = lowered(choropleth(vals, units; color, stroke = :fill, strokeWidth = 0.7, color_scale = scale,
                                   context = (neighbours, level), outline = region))["layer"]
@@ -347,8 +356,12 @@ end
     @test fillscale["clamp"] === strokescale["clamp"] === true
     @test strokescale == fillscale && fillscale["domain"] == [0.0, 3.0]
     filllegend, strokelegend = cellenc["color"]["legend"], cellenc["stroke"]["legend"]
-    @test strokelegend isa AbstractDict && filllegend["labelExpr"] == RegionExplorer._compact_legend_labels(:de)
-    @test Dict(strokelegend) == Dict(k => v for (k, v) in filllegend if k != "labelExpr")
+    @test filllegend["labelExpr"] == RegionExplorer._compact_legend_labels(:de)
+    if pkgversion(AlgebraOfVega) >= v"0.2.133"
+        @test strokelegend === nothing
+    else
+        @test Dict(strokelegend) == Dict(k => v for (k, v) in filllegend if k != "labelExpr")
+    end
     @test !haskey(seamless[2]["mark"], "stroke") && seamless[2]["mark"]["strokeWidth"] == 0.7
     # A translucent neighbour stroked in its own colour would double at every border.
     @test seamless[1]["mark"]["fill"] == "rgba(128,128,128,0.3)" && seamless[1]["mark"]["strokeWidth"] == 0
@@ -833,8 +846,8 @@ end
         @test occursin(sort_attr(h.td(; interval_sort_values(440_000.0, 410_000.0, 480_000.0)...)), t)
         @test occursin(sort_attr(h.td(; interval_sort_values(76_200.0, 60_000.0, 103_000.0)...)), t)
         @test occursin(sort_attr(h.td(; interval_sort_values(missing, missing, missing)...)), t)
-        @test occursin("<span>440 Tsd.</span> <small>(410–480 Tsd.)</small>", t)
-        @test occursin("<span>80 Tsd.</span> <small>(60–100 Tsd.)</small>", t)
+        @test occursin("<span>440\u00a0Tsd.</span> <small>(410–480\u00a0Tsd.)</small>", t)
+        @test occursin("<span>80\u00a0Tsd.</span> <small>(60–100\u00a0Tsd.)</small>", t)
     end
     # The reader's key comes back through default_sort.
     t = html(explorer_table(rows; columns, key = r -> r.id, id = "t-sortkey-default", detail_url = r -> "/z/" * r.id,
@@ -1084,11 +1097,12 @@ end
     @test_throws ArgumentError explorer_layout(h.p("x"); id = "r", lang = :fr)
     @test RegionExplorer._page_lang() == "de"     # outside a route: German, as before
 
-    # German stays byte-for-byte what it was.
+    # German: HTMXObjects' unit words after a no-break space, as de_compact writes them.
     @test RegionExplorer._compact_legend_labels(:de) == "isNumber(datum.value) && datum.label !== '' && " *
-        "abs(datum.value) >= 9999.5 ? (abs(datum.value) >= 999950000 ? format(datum.value / 1e9, ',.4~r') + ' Mrd.' : " *
-        "abs(datum.value) >= 999950 ? format(datum.value / 1e6, ',.4~r') + ' Mio.' : " *
-        "format(datum.value / 1e3, ',.4~r') + ' Tsd.') : datum.label"
+        "abs(datum.value) >= 9999.5 ? (abs(datum.value) >= 999950000000 ? format(datum.value / 1e12, ',.4~r') + '\u00a0Bio.' : " *
+        "abs(datum.value) >= 999950000 ? format(datum.value / 1e9, ',.4~r') + '\u00a0Mrd.' : " *
+        "abs(datum.value) >= 999950 ? format(datum.value / 1e6, ',.4~r') + '\u00a0Mio.' : " *
+        "format(datum.value / 1e3, ',.4~r') + '\u00a0Tsd.') : datum.label"
     @test TOUCH_HINT == touch_hint() == touch_hint(:de) == "Auf dem Touchscreen: Tippen zeigt, langes Drücken klickt."
     @test html(region_body(h.p("m"), h.p("v"))) == html(region_body(h.p("m"), h.p("v"); lang = :de))
 
@@ -1101,9 +1115,14 @@ end
     @test_throws ArgumentError touch_hint(; lang = :fr)
     @test_throws MethodError touch_hint(:de; lang = :en)    # one language, not two
     @test RegionExplorer._compact_legend_labels(:en) == "isNumber(datum.value) && datum.label !== '' && " *
-        "abs(datum.value) >= 9999.5 ? (abs(datum.value) >= 999950000 ? format(datum.value / 1e9, ',.4~r') + 'B' : " *
+        "abs(datum.value) >= 9999.5 ? (abs(datum.value) >= 999950000000 ? format(datum.value / 1e12, ',.4~r') + 'T' : " *
+        "abs(datum.value) >= 999950000 ? format(datum.value / 1e9, ',.4~r') + 'B' : " *
         "abs(datum.value) >= 999950 ? format(datum.value / 1e6, ',.4~r') + 'M' : " *
-        "format(datum.value / 1e3, ',.4~r') + 'K') : datum.label"
+        "format(datum.value / 1e3, ',.4~r') + 'k') : datum.label"
+    # A unit text is a string literal of the expression, whatever it holds.
+    @test RegionExplorer._legend_unit_label(3, "{number}") == "format(datum.value / 1e3, ',.4~r')"
+    @test RegionExplorer._legend_unit_label(3, "ca. {number} Tsd. (o'Brien \\)") ==
+          "'ca. ' + format(datum.value / 1e3, ',.4~r') + ' Tsd. (o\\'Brien \\\\)'"
     vl = AlgebraOfVega.to_vegalite(choropleth(LANG_ROWS, LANG_GEO; color = :n => "Cs-137", lang = :en))
     pts = AlgebraOfVega.data((x = [1.0], y = [2.0])) * AlgebraOfVega.mapping(:x, :y) *
           AlgebraOfVega.visual(AlgebraOfVega.Makie.Scatter)

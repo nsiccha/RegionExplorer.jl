@@ -11,6 +11,24 @@ floor, for example `[compat] RegionExplorer = "0.1.1"`, so an environment that
 pins an older RegionExplorer commit is refused when it resolves instead of
 failing at run time.
 
+## 0.1.28
+
+- `de_compact`, `de_compact_interval`, `de_compact_estimate`, `estimate_lines`
+  and the compact labels of a map's colour legend take their unit words and
+  their threshold from HTMXObjects' table texts (`table_texts(:de)`, for an
+  English legend `table_texts(:en)`: `compact_thousand` … `compact_trillion`,
+  `compact_from`), the words HTMXObjects' compact table numbers use, instead of
+  a copy of their own. Requires HTMXObjects 0.1.243. The rounding, every digit,
+  the threshold (10.000) and the German unit words are unchanged, except:
+  - a no-break space before the unit, so it never wraps onto its own line:
+    `"76\u00a0Tsd."` where 0.1.27 wrote `"76 Tsd."`;
+  - an English legend writes `500k` where it wrote `500K` (M and B stay);
+  - from a trillion on the unit is "Bio." (English "T"): `de_compact(1.5e12)`
+    is `"1,5\u00a0Bio."` where it was `"1.500 Mrd."`.
+
+  **Breaking** for an app whose tests compare compact text: expect the no-break
+  space (`"\u00a0"`) before Tsd., Mio., Mrd. and Bio.
+
 ## 0.1.27
 
 - A `Column` with a `value`, and every `numcell(text, value)`, is now a number

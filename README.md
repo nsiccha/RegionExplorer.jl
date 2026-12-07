@@ -116,7 +116,8 @@ rows and for the "Nachbarn:" zoom links, since a map click zooms through the
 link of the same key. Pass it the `frame` and margin you pass `choropleth`.
 The neighbours are a translucent grey and `outline_color = :ink` draws the
 border in the page's text colour, so the map reads on light and dark pages. A
-numeric colour legend writes compact German numbers ("500 Tsd.", "1,5 Mio.").
+numeric colour legend writes compact numbers ("500 Tsd.", "1,5 Mio."; in English
+"500k", "1.5M").
 On a touch screen a tap shows a tooltip and a long press clicks; `TOUCH_HINT`
 says so in German for the caption, `touch_hint()` in the page's language.
 
@@ -205,8 +206,10 @@ rather than dissolving per request.
 
 `de_compact` writes a large count with a German abbreviation, never an SI
 prefix: `de_compact(76_200)` is "76 Tsd.", `de_compact(1_682_946)` is
-"1,7 Mio.", `de_compact(2.3e9)` is "2,3 Mrd."; below 10.000 (`from`) a number
-stays whole ("9.870"). It keeps two significant digits (`sigdigits`) but never
+"1,7 Mio.", `de_compact(2.3e9)` is "2,3 Mrd.", `de_compact(1.5e12)` is
+"1,5 Bio."; below 10.000 (`from`) a number stays whole ("9.870"). The unit
+words, after a no-break space so a unit never wraps onto a line of its own, and
+the 10.000 are HTMXObjects' `table_texts(:de)`, the words its tables write. It keeps two significant digits (`sigdigits`) but never
 cuts the unit's whole part ("263 Tsd."). An estimate passes its uncertainty
 instead, and the last digit is that uncertainty's decade:
 `de_compact(76_200; sd = 11_000)` is "80 Tsd.". `de_compact_interval(lo, hi)`
