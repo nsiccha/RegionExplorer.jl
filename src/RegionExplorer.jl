@@ -67,14 +67,12 @@ const _TEXTS = (
           divider = "Breite von Karte und Ansicht", divider_value = "Karte {pct} %",
           touch_hint = "Auf dem Touchscreen: Tippen zeigt, langes Drücken klickt.",
           simulated = "simulierte Daten", risk = ("hoch", "mittel", "niedrig"),
-          compact_units = (" Tsd.", " Mio.", " Mrd."),
           funnel_series = ("beobachtet", "Schätzung"), funnel_line = "Linie", funnel_pooled = "Gesamt",
           funnel_limits = ("{level}-%-Grenze unten", "{level}-%-Grenze oben")),
     en = (; display = "Show:", modes = ("Map only", "Map and view", "View only"),
           divider = "Width of map and view", divider_value = "Map {pct}%",
           touch_hint = "On a touch screen: tap to show, long-press to click.",
           simulated = "simulated data", risk = ("high", "medium", "low"),
-          compact_units = ("K", "M", "B"),
           funnel_series = ("observed", "estimate"), funnel_line = "Line", funnel_pooled = "Overall",
           funnel_limits = ("lower {level}% limit", "upper {level}% limit")))
 _texts(lang) = _TEXTS[_lang(lang)]
@@ -124,14 +122,23 @@ de_signed_percent(x; digits = 0) = missingish(x) ? "–" :
 
 # --- Compact German numbers: 76 Tsd., 1,7 Mio., 2,3 Mrd. ----------------------
 
-const _COMPACT_UNITS = ((9, "Mrd."), (6, "Mio."), (3, "Tsd."))
+# The unit words and the size from which a number takes one are HTMXObjects'
+# table texts (`compact_thousand` … `compact_trillion`, `compact_from`), so a
+# table, a map legend and a hover on one page write "Tsd." alike; the rounding
+# below is RegionExplorer's own (decisions `0okiig0`, `1i7pve9`).
+const _DE_TABLE_TEXTS = table_texts(:de)
 
-# The power of ten and abbreviation a magnitude is written in: the largest
-# unit it reaches, none below `from`.
+# The units of `texts`, largest first: their powers of ten and their texts
+# ("{number} Tsd.", "{number}k").
+_compact_units(texts) = ((12, texts.compact_trillion), (9, texts.compact_billion),
+                         (6, texts.compact_million), (3, texts.compact_thousand))
+
+# The power of ten and unit text a magnitude is written in: the largest unit
+# it reaches, none below `from`.
 function _compact_unit(a, from)
     a >= from || return 0, ""
-    for (e, name) in _COMPACT_UNITS
-        a >= 10.0^e && return e, name
+    for (e, unit) in _compact_units(_DE_TABLE_TEXTS)
+        a >= 10.0^e && return e, unit
     end
     return 0, ""
 end
@@ -160,7 +167,7 @@ function _compact_scale(a, sd, sigdigits, from)
 end
 
 _compact_text(x, e, d) = de_number(Float64(x) / 10.0^e; digits = d)
-_with_unit(s, name) = isempty(name) ? s : s * " " * name
+_with_unit(s, unit) = isempty(unit) ? s : _fill(unit, :number => s)
 
 # Two bounds as a range. A dash between a minus sign and a number reads as one
 # more minus ("−61–−25 Tsd."), so a range with a negative bound says "bis", as
@@ -170,8 +177,11 @@ _range_text(l, u) = l * (startswith(l, "−") || startswith(u, "−") ? " bis " 
 """
     de_compact(x; sd = nothing, sigdigits = 2, from = 10_000)
 
-`x` in German, abbreviated from `from` on with Tsd., Mio. or Mrd.: "76 Tsd.",
-"263 Tsd.", "1,7 Mio.", "2,3 Mrd."; below `from` a whole number ("9.870").
+`x` in German, abbreviated from `from` on with Tsd., Mio., Mrd. or Bio.:
+"76 Tsd.", "263 Tsd.", "1,7 Mio.", "2,3 Mrd.", "1,5 Bio."; below `from` a whole
+number ("9.870"). The unit words, after a no-break space, and the default
+`from` are HTMXObjects' `table_texts(:de)` (`compact_thousand` …
+`compact_trillion`, `compact_from`), as its tables write them.
 With an uncertainty `sd` the last digit is its decade (76.200 ± 11.000 is
 "80 Tsd."); without one (`nothing`, missing or ≤ 0), `sigdigits` significant
 digits, never cutting the unit's whole part. Never finer than whole units: for
@@ -179,7 +189,7 @@ counts and other whole-unit quantities. A fractional estimate (a ratio, a
 slope) is HTMXObjects' `format_interval(est, lo, hi; texts = table_texts(:de))`,
 a lone fractional value `format_number(x; texts = table_texts(:de), sigdigits)`.
 """
-function de_compact(x; sd = nothing, sigdigits = 2, from = 10_000)
+function de_compact(x; sd = nothing, sigdigits = 2, from = _DE_TABLE_TEXTS.compact_from)
     missingish(x) && return "–"
     e, name, d = _compact_scale(abs(Float64(x)), sd, sigdigits, from)
     return _with_unit(_compact_text(x, e, d), name)
@@ -213,7 +223,7 @@ of the sd a 95 % interval of this width has, `(hi - lo) / 3.92`:
 the same, and a negative bound makes it a "bis" range ("−60 bis 30 Tsd."). An
 interval of zero width is an exact value, written once in full ("1.397.680").
 """
-function de_compact_interval(lo, hi; sd = nothing, sigdigits = 2, from = 10_000)
+function de_compact_interval(lo, hi; sd = nothing, sigdigits = 2, from = _DE_TABLE_TEXTS.compact_from)
     (missingish(lo) || missingish(hi)) && return "–"
     lo == hi && return de_int(lo)
     e, name, d = _interval_scale(max(abs(Float64(lo)), abs(Float64(hi))), lo, hi, sd, sigdigits, from)
@@ -242,7 +252,7 @@ of zero width is an exact value, written once in full ("1.397.680"); without
 an interval it is `de_compact(est; sd, sigdigits, from)`. A table cell takes
 `estimate_lines`, which keeps the two parts whole in a narrow column.
 """
-function de_compact_estimate(est, lo, hi; sd = nothing, sigdigits = 2, from = 10_000)
+function de_compact_estimate(est, lo, hi; sd = nothing, sigdigits = 2, from = _DE_TABLE_TEXTS.compact_from)
     estimate, interval = _compact_estimate_parts(est, lo, hi, sd, sigdigits, from)
     return interval === nothing ? estimate : estimate * " " * interval
 end
@@ -257,7 +267,7 @@ table's search and ⬇ CSV read it as one line. A number without an interval
 (exact, missing bounds, missing) is that text alone. The layout comes with
 `explorer_assets()`; without it the cell is one line.
 """
-function estimate_lines(est, lo, hi; sd = nothing, sigdigits = 2, from = 10_000)
+function estimate_lines(est, lo, hi; sd = nothing, sigdigits = 2, from = _DE_TABLE_TEXTS.compact_from)
     estimate, interval = _compact_estimate_parts(est, lo, hi, sd, sigdigits, from)
     interval === nothing && return estimate
     return h.span(class = "region-explorer-estimate")(h.span(estimate), " ", h.small(interval))
@@ -1049,22 +1059,43 @@ function _name_layers(rows, text_col, at, geo, gk, moved; clip, handle = nothing
 end
 
 # The colour legend of a numeric colour labels its values from 10.000 on as
-# compact German numbers in `de_compact`'s units, Tsd., Mio. or Mrd. ("500 Tsd.",
-# "1,5 Mio."), the unit picked again where rounding reaches the next one, with up
-# to four significant digits so neighbouring ticks stay apart ("102,5 Tsd."
-# between 102 and 103 Tsd. on a narrow scale). An English map writes K, M and B
-# ("500K", "1.5M"). Below 10.000, a category, and a tick Vega leaves blank (a
-# log scale labels only some ticks) keep Vega's own label, which the chart's
-# locale already writes at the precision of the tick step. Vega-Lite reads
-# `labelExpr` on the coloured layer's own legend, not from the config.
+# compact numbers in the units of HTMXObjects' `table_texts(lang)`, those of
+# `de_compact`: Tsd., Mio., Mrd. or Bio. after a no-break space ("500 Tsd.",
+# "1,5 Mio."), in English k, M, B or T ("500k", "1.5M"). The unit is picked again
+# where rounding reaches the next one, with up to four significant digits so
+# neighbouring ticks stay apart ("102,5 Tsd." between 102 and 103 Tsd. on a
+# narrow scale). Below the texts' `compact_from` (10.000), a category, and a tick
+# Vega leaves blank (a log scale labels only some ticks) keep Vega's own label,
+# which the chart's locale already writes at the precision of the tick step.
+# Vega-Lite reads `labelExpr` on the coloured layer's own legend, not from the
+# config.
 function _compact_legend_labels(lang)
-    thousand, million, billion = ("'" * u * "'" for u in _texts(lang).compact_units)
-    return join((
-        "isNumber(datum.value) && datum.label !== '' && abs(datum.value) >= 9999.5 ? (",
-        "abs(datum.value) >= 999950000 ? format(datum.value / 1e9, ',.4~r') + $billion : ",
-        "abs(datum.value) >= 999950 ? format(datum.value / 1e6, ',.4~r') + $million : ",
-        "format(datum.value / 1e3, ',.4~r') + $thousand) : datum.label"))
+    texts = table_texts(_lang(lang))
+    units = _compact_units(texts)
+    # From the largest unit down: a value is written in a unit from 999,95 of
+    # the unit below on, where four significant digits there would read 1.000.
+    labels = foldl(units[end-1:-1:1]; init = _legend_unit_label(units[end]...)) do rest, (e, unit)
+        "abs(datum.value) >= $(10^e - 5 * 10^(e - 5)) ? $(_legend_unit_label(e, unit)) : " * rest
+    end
+    return "isNumber(datum.value) && datum.label !== '' && abs(datum.value) >= $(texts.compact_from - 0.5) ? (" *
+           labels * ") : datum.label"
 end
+
+# A legend label in the unit 10^e: the value's four significant digits in the
+# unit's text, `{number}` filled in ("{number} Tsd." is `format(…) + ' Tsd.'`).
+function _legend_unit_label(e, unit)
+    number = "format(datum.value / 1e$e, ',.4~r')"
+    parts = split(unit, "{number}")
+    terms = String[]
+    for (i, part) in enumerate(parts)
+        i > 1 && push!(terms, number)
+        isempty(part) || push!(terms, _vega_string(part))
+    end
+    return join(terms, " + ")
+end
+
+# A text as a Vega expression's string literal.
+_vega_string(s) = "'" * replace(s, "\\" => "\\\\", "'" => "\\'") * "'"
 
 # The column a colour mapping (`:share`, `:share => "Anteil (%)"`, `:share => f => "…"`) reads.
 _color_column(c::Pair) = _color_column(first(c))
@@ -1093,7 +1124,7 @@ Regions of `geo` (a GeoJSON FeatureCollection, or its address, which the
 browser loads once) coloured by a column of `values`, joined on `key`. `color` is an AoV mapping pair such as
 `:share => "Anteil (%)"`; `tooltip` lists Vega-Lite tooltip entries. The legend
 sits below the map; a numeric colour's legend writes its values from 10.000 on
-as compact numbers ("500 Tsd.", "1,5 Mio."; in English "500K", "1.5M"), labels
+as compact numbers ("500 Tsd.", "1,5 Mio."; in English "500k", "1.5M"), labels
 that would touch are dropped, and a label at either end of the gradient is
 moved inside it, so the chart's edge never cuts one (AlgebraOfVega's lowering).
 Clickable (`POINTER`), with numbers and dates in `lang`: German (`GERMAN`), or
