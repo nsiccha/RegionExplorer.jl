@@ -237,6 +237,12 @@ include("boundaries.jl")
     # Captions write AoV's own words in German.
     cap = html(captioned(spec, "re-test"; title = "T", short = "S", long = (h.p("L"),)))
     @test occursin("Daten anzeigen", cap) && !occursin("Show data", cap)
+    # `heading` makes the title the chart's heading (HTMXObjects 0.1.249); without
+    # it the caption has none, and a level outside 1–6 is HTMXObjects' refusal.
+    @test !occursin("caption-title", cap)
+    headed = html(captioned(spec, "re-test"; title = "T", short = "S", long = (h.p("L"),), heading = 3))
+    @test occursin("<h3 class=\"caption-title\"><strong>T</strong></h3>", headed)
+    @test_throws ArgumentError captioned(spec, "re-test"; title = "T", short = "S", long = (h.p("L"),), heading = 7)
 end
 
 @testset "A region among its neighbours" begin

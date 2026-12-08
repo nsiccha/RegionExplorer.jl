@@ -11,6 +11,15 @@ floor, for example `[compat] RegionExplorer = "0.1.1"`, so an environment that
 pins an older RegionExplorer commit is refused when it resolves instead of
 failing at run time.
 
+## 0.1.30
+
+- `captioned(...; heading = 3)` makes the chart's title its `<h3>` inside the
+  caption, so a screen reader that moves through a page by its headings reaches
+  each chart; the title looks as before. Give the level one below the heading
+  the chart sits under. Without `heading` (the default `nothing`) the caption
+  renders as before. Requires HTMXObjects 0.1.249, which RegionExplorer's
+  compat floor now names.
+
 ## 0.1.29
 
 - In a window at most 600 px wide (a phone held upright), `region_body` puts
