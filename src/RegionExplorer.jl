@@ -385,17 +385,24 @@ const POINTER = AoV.config(config = Dict("mark" => Dict("cursor" => "pointer")))
 _chart_locale(lang) = (; de = GERMAN, en = ENGLISH)[_lang(lang)]
 
 """
-    captioned(spec, id; title, short, long, lang = <the page's>, texts = plot_texts(lang), kw...)
+    captioned(spec, id; title, short, long, heading = nothing, lang = <the page's>, texts = plot_texts(lang), kw...)
 
 Chart with title, one-line reading aid and an expandable explanation. The
 words AlgebraOfVega writes around it (the "Mehr" toggle, the export menu, a
 zoomed map's "Zoom zurücksetzen" button) are in `lang`, German or English.
+
+`heading = 3` makes the chart's title its `<h3>`, so a screen reader that moves
+through the page by its headings reaches the chart; the title looks as before.
+Give the level one below the heading the chart sits under. `nothing` keeps the
+title plain bold text (HTMXObjects' `CaptionSpec(; heading)`).
+
 Other keywords forward to AoV's `with_plot_caption` (e.g.
 `images=(), data_download=false, html_download=false` for a map that serves as
 a selector in a narrow panel).
 """
-captioned(spec, id; title, short, long, lang = _page_lang(), texts = AoV.plot_texts(_lang(lang)), kw...) =
-    AoV.with_plot_caption(spec, HTMXObjects.CaptionSpec(; title, short, long = h.div(long...));
+captioned(spec, id; title, short, long, heading = nothing, lang = _page_lang(),
+          texts = AoV.plot_texts(_lang(lang)), kw...) =
+    AoV.with_plot_caption(spec, HTMXObjects.CaptionSpec(; title, short, long = h.div(long...), heading);
                           plot_id = id, texts, kw...)
 
 # --- Maps -----------------------------------------------------------------------
