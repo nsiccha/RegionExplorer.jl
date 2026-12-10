@@ -291,7 +291,7 @@ end
     @test lab["a"]["label_text"] == "Nord-\nOst" && lab["a"]["key"] == "k-a"
     @test lab["a"]["label_lon"] ≈ 13.25 && lab["a"]["label_lat"] ≈ 52.25
     # Both name layers let hover, clicks and taps through to the region under the name
-    # (snag odlplaus-draws-a-cbc8de43): AlgebraOfVega's `aov-passive` style, which its
+    # AlgebraOfVega's `aov-passive` style, which its
     # runtime turns into Vega's `interactive: false`, and no tooltip of their own.
     # The regions under them keep theirs.
     passive(m) = (s = get(m, "style", nothing); s == "aov-passive" || (s isa AbstractVector && "aov-passive" in s))
