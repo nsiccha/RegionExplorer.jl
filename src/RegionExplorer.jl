@@ -275,7 +275,7 @@ end
 
 # --- URL helpers (proxy-safe) -----------------------------------------------
 
-"Forwarded mount prefix (e.g. \"/p/SQKM\") -> URL base without trailing slash; \"\" standalone."
+"Forwarded mount prefix (e.g. \"/p/regions\") -> URL base without trailing slash; \"\" standalone."
 url_base(pfx) = begin
     c = strip(pfx === nothing ? "" : string(pfx), '/')
     isempty(c) ? "" : "/" * c
@@ -283,8 +283,8 @@ end
 
 """
 Vendor path for the page at `target`. Behind a path-stripping proxy (`base`,
-e.g. "/p/SQKM") it is absolute under that mount: the proxy hands `/p/SQKM`
-and `/p/SQKM/` to the app as the same `/`, but the browser resolves a
+e.g. "/p/regions") it is absolute under that mount: the proxy hands `/p/regions`
+and `/p/regions/` to the app as the same `/`, but the browser resolves a
 relative path against `/p/` for the first. Standalone (no `base`: a direct
 visit or a static bundle) it is page-relative, one `../` per directory the
 browser resolves against, so a trailing slash counts.
@@ -1748,8 +1748,8 @@ end
 # A `kpi_row` fits as many tiles side by side as are at least 220 px wide; a
 # tile in it drops Pico's article margin, the grid's gap spaces them. A
 # `simulated_badge` is a pill with an amber border, its text in the colour
-# around it (in a table row's label button Pico makes that the inverse colour;
-# SQKM's look). Every `kpi_row` carries these rules itself, so key figures look
+# around it (in a table row's label button Pico makes that the inverse colour).
+# Every `kpi_row` carries these rules itself, so key figures look
 # the same on a page without `explorer_assets()` (snag regionexplorer-k-b336312e).
 const _KPI_CSS = """
 .region-explorer-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:1rem;margin:1rem 0}
@@ -1767,16 +1767,15 @@ const _KPI_CSS = """
 # place. An `estimate_lines` cell puts its interval under the estimate by CSS,
 # not a `<br>`, so the table's search and CSV read the cell as one line; neither
 # part breaks inside (a narrow column broke "2,27 Mio. (2,18–2,37 Mio.)" over
-# five lines). A risk class has a dot before it in its colour (SQKM's look).
+# five lines). A risk class has a dot before it in its colour.
 # The key-figure rules (`_KPI_CSS`) are in the layout too, for a `kpi_tile` or a
 # `simulated_badge` outside a `kpi_row`.
 # In a window at most `_PHONE_WIDTH` px wide the grid is one column: the map
 # above the view, no divider, and the map not sticky, since in one column it
 # would cover the view while the reader scrolls it. Beside the view, the map's
 # 220 px minimum left a 390 px phone's table 112 px, its place names broken
-# letter by letter (snag explorer-layout-aae768be, Portfolio). 600 px is where
-# Portfolio's phone view starts, the one consumer with one, so the explorer
-# changes with the page around it. A media query, not a container query: it
+# letter by letter. The 600 px breakpoint leaves room for the view on narrow
+# pages. A media query, not a container query: it
 # never changes a desktop page, whatever box an app puts the explorer in, and
 # it needs no `container-type`, which would collapse an explorer in a box that
 # takes its width from its content. These rules follow the ones they override,

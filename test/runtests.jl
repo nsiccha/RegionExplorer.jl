@@ -153,14 +153,14 @@ end
 
 @testset "URL helpers" begin
     @test url_base("") == ""
-    @test url_base("/p/SQKM") == "/p/SQKM"
-    @test url_base("p/SQKM/") == "/p/SQKM"
+    @test url_base("/p/regions") == "/p/regions"
+    @test url_base("p/regions/") == "/p/regions"
     @test assets_prefix("/") == "assets/vendor"
     @test assets_prefix("/kreis/01001") == "../assets/vendor"
     @test assets_prefix("/a/b/c") == "../../assets/vendor"
     @test assets_prefix("/daten/") == "../assets/vendor"
-    @test assets_prefix("/"; base = "/p/SQKM") == "/p/SQKM/assets/vendor"
-    @test assets_prefix("/region/01004?x=1"; base = "/p/SQKM") == "/p/SQKM/assets/vendor"
+    @test assets_prefix("/"; base = "/p/regions") == "/p/regions/assets/vendor"
+    @test assets_prefix("/region/01004?x=1"; base = "/p/regions") == "/p/regions/assets/vendor"
 end
 
 @testset "Risk helpers" begin
@@ -291,7 +291,7 @@ end
     @test lab["a"]["label_text"] == "Nord-\nOst" && lab["a"]["key"] == "k-a"
     @test lab["a"]["label_lon"] ≈ 13.25 && lab["a"]["label_lat"] ≈ 52.25
     # Both name layers let hover, clicks and taps through to the region under the name
-    # (snag odlplaus-draws-a-cbc8de43): AlgebraOfVega's `aov-passive` style, which its
+    # AlgebraOfVega's `aov-passive` style, which its
     # runtime turns into Vega's `interactive: false`, and no tooltip of their own.
     # The regions under them keep theirs.
     passive(m) = (s = get(m, "style", nothing); s == "aov-passive" || (s isa AbstractVector && "aov-passive" in s))
@@ -1006,7 +1006,7 @@ end
 end
 
 @testset "Funnel plot" begin
-    # Control limits: the two-sided normal quantile of the level (SQKM's hard-coded
+    # Control limits: the two-sided normal quantile of the level (approximately
     # 1.959964 and 3.090232), the Poisson lower limit at 0, binomial limits in [0, 1].
     lo, hi = funnel_limits(0.031, 300.0; level = 0.95)
     @test lo ≈ 0.031 - 1.959964 * sqrt(0.031 / 300) atol = 1e-8
@@ -1071,7 +1071,7 @@ end
     @test_throws ArgumentError funnel(units; kw..., series = ("nur eine",))
 end
 
-# An explorer on an English page (Portfolio's caesium article, todo 0lq2ode): every
+# An explorer on an English page: every
 # word and number format RegionExplorer writes follows the page's `__lang__`, and
 # a page that declares none stays German.
 const LANG_GEO = Dict{String,Any}("type" => "FeatureCollection", "features" => Any[
