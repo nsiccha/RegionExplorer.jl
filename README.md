@@ -314,7 +314,7 @@ in the same environment. From the directory that contains `region-dashboard`:
 ```sh
 git clone https://github.com/nsiccha/RegionExplorer.jl.git
 julia --project=region-dashboard -e 'using Pkg; Pkg.develop(path="RegionExplorer.jl")'
-julia --project=region-dashboard -e 'using Test; @testset "RegionExplorer" begin include("RegionExplorer.jl/test/runtests.jl") end'
+julia --project=region-dashboard -e 'using Pkg; Pkg.test("RegionExplorer"; allow_reresolve=false)'
 ```
 
 The separate JavaScript action check also needs Node.js:
