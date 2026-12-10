@@ -176,7 +176,7 @@ failing at run time.
 - `choropleth` draws grid cells that are longitude/latitude boxes as one
   rectangle each instead of a GeoJSON polygon: pass `cell_boxes(boxes)` as
   `geo`, as `context`'s `geo` or as a keyed `outline`'s `geo`. The picture is
-  the same and draws about twice as fast. On Bewerbungen's map of 16,107 census
+  the same and draws about twice as fast. On a map of 16,107 census
   cells in headless Chrome (CPU throttled 4×, medians of 5), switching layers
   took 772 instead of 1253 ms and a redraw (resize, zoom step) 538 instead of
   1007 ms. Tooltips, the hover link, clicks, pan and zoom, `stroke = :fill`,
