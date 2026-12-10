@@ -9,14 +9,49 @@ map-left/view-right layout shell (`explorer_layout`, `region_body`,
 `explorer_assets`, `explorer_page`), and proxy-safe URL helpers (`url_base`,
 `assets_prefix`). An app supplies the data, the columns and the explanations.
 
-It started as a nested package of SQKM.jl; its history up to the extraction is
-that package's history.
+## Installation
+
+RegionExplorer supports Julia 1.10 and later. It and several dependencies are
+installed from their public Git repositories. In a Julia REPL, create an app
+environment and add the source dependencies together:
+
+```julia
+using Pkg
+Pkg.activate("region-dashboard")
+sources = [
+    Pkg.PackageSpec(url = "https://github.com/nsiccha/PrecompileTools.jl", rev = "dogfood"),
+    Pkg.PackageSpec(url = "https://github.com/nsiccha/Treebars.jl", rev = "main"),
+    Pkg.PackageSpec(url = "https://github.com/nsiccha/DynamicObjects.jl", rev = "pre-inference"),
+    Pkg.PackageSpec(url = "https://github.com/nsiccha/HTMX.jl", rev = "dev"),
+    Pkg.PackageSpec(url = "https://github.com/nsiccha/HTMXObjects.jl", rev = "devibe"),
+    Pkg.PackageSpec(url = "https://github.com/nsiccha/AlgebraOfVega.jl", rev = "dev"),
+    Pkg.PackageSpec(url = "https://github.com/nsiccha/RegionExplorer.jl", rev = "main"),
+]
+if VERSION < v"1.11"
+    push!(sources, Pkg.PackageSpec(
+        url = "https://github.com/nsiccha/OpenBLASConsistentFPCSR_jll.jl", rev = "dogfood"))
+end
+Pkg.add(sources)
+using RegionExplorer
+de_number(1234.56; digits = 1) # "1.234,6"
+```
+
+The named branches are the maintained package lines. PrecompileTools uses the
+maintained fork required by this dependency stack. On Julia 1.10 the OpenBLAS
+wrapper fork supplies compatibility with that Julia version, using upstream's
+binary artifacts. Keep the generated `Project.toml` and `Manifest.toml` with
+your app so its resolved commits are reproducible. RegionExplorer's package
+UUID is `996b4b39-c76f-4245-bb50-b88788535eee`.
 
 ## Use
 
-Add it to an app's `[deps]` (uuid `996b4b39-c76f-4245-bb50-b88788535eee`) and
-resolve the environment with the ecosystem resolver, which develops it from its
-checkout like the other unregistered ecosystem packages.
+```julia
+import RegionExplorer as RE
+```
+
+Examples below use exported names. Import them with `using RegionExplorer`,
+or qualify them with `RE.`. The application supplies its own tables, region
+boundaries and routes; this repository contains no geographic dataset.
 
 ### Every drill-down level has an address
 
@@ -252,7 +287,7 @@ language (`error_texts(:de)`, English for any other). The head brings `explorer_
 `vega_head(; vega...)` itself:
 
 ```julia
-explorer_page(content; title = "Arbeitsplatzatlas", base, assets,
+explorer_page(content; title = "Region dashboard", base, assets,
     nav = ["Karte" => base * "/", "Methodik" => base * "/methodik"],
     footer = h.small("Datenbasis: …"), vega = (; source = :inline), runtime = :linked)
 ```
@@ -273,6 +308,25 @@ it, its static export included, is English. A page that declares nothing, or
 
 ## Tests
 
+After the installation above, clone this repository and develop that checkout
+in the same environment. From the directory that contains `region-dashboard`:
+
 ```sh
-julia --project=. -e 'using Pkg; Pkg.test()'
+git clone https://github.com/nsiccha/RegionExplorer.jl.git
+julia --project=region-dashboard -e 'using Pkg; Pkg.develop(path="RegionExplorer.jl")'
+julia --project=region-dashboard -e 'using Test; @testset "RegionExplorer" begin include("RegionExplorer.jl/test/runtests.jl") end'
 ```
+
+The separate JavaScript action check also needs Node.js:
+
+```sh
+julia --project=region-dashboard RegionExplorer.jl/test/actions_runtime.jl
+```
+
+Test geometries and tables are small synthetic fixtures constructed in the
+test source; no boundary download or private application is needed.
+
+## License
+
+MIT; see [LICENSE](LICENSE). Dependencies retain their own licences. Data
+supplied by an application needs its own appropriate licence and attribution.

@@ -30,7 +30,7 @@ failing at run time.
   letter by letter. Wider windows are unchanged, a phone browser's desktop view
   (980 px) included, and so are the layout modes: "Nur Karte" and "Nur
   Ansicht" show one part at every width. An app that stacks the explorer with
-  its own rule (Portfolio's caesium article) can drop it once it requires
+  its own rule can drop it once it requires
   0.1.29; an app that wants another width writes its own `@media` rule for
   `.region-explorer-grid`, `.region-explorer-divider` and
   `.region-explorer-map`.
@@ -123,12 +123,12 @@ failing at run time.
 - `kpi_tile(...; simulated = true)` puts a space between the label and its
   `simulated_badge`, so the tile no longer reads "Messortesimulierte Daten".
   `explorer_assets()` now styles the badge, which had no style: a pill with an
-  amber border, its text in the colour around it (SQKM's look). An app that
+  amber border, its text in the colour around it. An app that
   added its own trailing space to the label, or its own `badge_class` and pill
   style, can drop them.
 - `risk_inline` and `risk_badge` put a dot before the risk class in its colour:
-  red for high, amber for medium, green for low (SQKM's look, now in
-  `explorer_assets()`). Both now carry `data-risk-level`, which is `high`,
+  red for high, amber for medium, green for low, styled by
+  `explorer_assets()`. Both now carry `data-risk-level`, which is `high`,
   `mid` or `low` in every language and with custom `labels`; `data-risk` stays
   the label.
 
@@ -255,8 +255,7 @@ failing at run time.
   rate, joined by a bar. `per = 100` shows rates per 100, `periods` scales the
   exposure behind the limits (a rate per child and quarter over the children),
   `model = :binomial` draws limits for a share. German numbers, clickable, and
-  every column of `values` stays on its dot for `chart_click_script`. It is the
-  generalised form of SQKM's app-local `funnel_spec`.
+  every column of `values` stays on its dot for `chart_click_script`.
 - `funnel_limits(pooled, exposure; level = 0.95, model = :poisson)` returns the
   limits `(lo, hi)` at one exposure, for flagging a unit outside them.
 - New dependency: SpecialFunctions (`erfinv`, for the normal quantile of a
@@ -358,7 +357,7 @@ AlgebraOfVega 0.2.9, now the `[compat]` floor):
     (the pinned 2.1.1 under vendor assets), no longer
     `HTMXObjects._PICO_VERSION`.
 - **Breaking:** an app that passes its own `vega_head(…)` in `extra_head` with
-  other options than `vega` (SQKM: `vega_head(; source = :inline)`) gets two
+  other options than `vega` (for example `vega_head(; source = :inline)`) gets two
   Vega heads. Move the options to `vega = (; source = :inline)` and drop the
   `vega_head` from `extra_head`, or pass `vega = nothing`. An `h.title` in
   `extra_head` now throws: `head_title` is the page's `<title>`.
@@ -369,7 +368,7 @@ AlgebraOfVega 0.2.9, now the `[compat]` floor):
 - `kpi_row(tiles...)` sets `kpi_tile`s side by side: as many as fit at 220 px
   or more each, wrapping onto further rows, every tile as wide as the others,
   1rem apart, the value at 1.4rem. Before, every app wrapped its tiles in a
-  grid of its own (ArbeitsplatzAtlas `.atlas-kpis`, SQKM `.sqkm-kpis`). The
+  grid of its own. The
   layout comes with `explorer_assets()`. `kpi_tile`'s `<article>` now carries
   the class `region-explorer-kpi`. An app's own tile rules stay in force,
   since they select the tiles more specifically. Snag
