@@ -407,12 +407,60 @@ captioned(spec, id; title, short, long, heading = nothing, lang = _page_lang(),
 
 # --- Maps -----------------------------------------------------------------------
 
+# Compare IDs by exact text across sources. Within each source, remember the
+# original value so e.g. 1 and "1" cannot silently become the same district.
+function _id_text(value, key, kind, i)
+    id = string(value)
+    if value === nothing || ismissing(value) || isempty(strip(id))
+        throw(ArgumentError("$kind $i has an empty or missing region ID for $(repr(key)): $(repr(value))"))
+    end
+    return id
+end
+
+function _checked_id!(seen, value, key, kind, i)
+    id = _id_text(value, key, kind, i)
+    original = get!(seen, id, value)
+    isequal(original, value) || throw(ArgumentError(
+        "$kind $i has ambiguous region ID $(repr(value)) for $(repr(key)): it has the same text as $(repr(original))"))
+    return id
+end
+
+function _feature_id!(seen, f, key, i)
+    props = get(f, "properties", nothing)
+    props isa AbstractDict && haskey(props, key) || throw(ArgumentError("feature $i has no property $(repr(key))"))
+    return _checked_id!(seen, props[key], key, "feature", i)
+end
+
+function _identified(features, key)
+    seen = Dict{String,Any}()
+    k = string(key)
+    return ((_feature_id!(seen, f, k, i), f) for (i, f) in enumerate(features))
+end
+
+function _ids(values, key, kind)
+    seen = Dict{String,Any}()
+    k = string(key)
+    return (_checked_id!(seen, v, k, kind, i) for (i, v) in enumerate(values))
+end
+
+# A text column cannot contain two different encodings of the same text.
+_ids(values::AbstractVector{<:AbstractString}, key, kind) =
+    (_id_text(v, key, kind, i) for (i, v) in enumerate(values))
+
+function _table_ids(t, key)
+    Symbol(key) in Tables.columnnames(t) || throw(ArgumentError("no region ID column $(repr(string(key))) in table"))
+    return _ids(Tables.getcolumn(t, Symbol(key)), key, "row")
+end
+
 """
     merge_features_by_key(features, key; dissolve = false) -> Vector
 
 One MultiPolygon feature per `properties[key]`, with the properties of the
 key's first feature: boundary files (VG250) split some regions into several
 features, while the map draws one geometry per table row.
+Each ID must be present, nonblank and unambiguous. Repeated IDs group
+together, but different IDs with identical text (such as `1` and `"1"`)
+in the same input raise an `ArgumentError`. Original properties are preserved.
 
 `dissolve = true` draws each key as the union of its parts: the map of a
 coarser level built from a finer one (Bezirke from Ortsteile, Länder from
@@ -422,18 +470,16 @@ part covers stays a hole, and separate pieces (islands, exclaves) stay
 separate polygons. Outer rings come out counter-clockwise and holes
 clockwise (RFC 7946). The union is GeometryOps' exact OverlayNG overlay: the
 parts need not share their border vertices, and the coordinates may be in
-any planar system (longitude/latitude or UTM metres).
+any planar system (longitude/latitude or UTM metres). The union skips
+empty polygons. A group with no polygons left has an empty MultiPolygon.
 """
 function merge_features_by_key(features, key; dissolve = false)
     props_by_key = Dict{String,Any}()
     coords_by_key = Dict{String,Vector{Any}}()
     order = String[]
-    for f in features
-        props = f["properties"]
-        k = string(get(props, key, ""))
-        isempty(k) && continue
+    for (k, f) in _identified(features, key)
         if !haskey(coords_by_key, k)
-            props_by_key[k] = props
+            props_by_key[k] = f["properties"]
             coords_by_key[k] = Any[]
             push!(order, k)
         end
@@ -463,7 +509,7 @@ end
 # `target` keeps the areal part where two parts touch along a line, and its
 # default Foster-Hormann clipping fails on shared borders, so OverlayNG is named.
 function _dissolve(polygons)
-    parts = Any[_gi_polygon(p) for p in polygons]
+    parts = Any[_gi_polygon(p) for p in polygons if !isempty(p)]
     isempty(parts) && return Any[]
     while length(parts) > 1
         parts = Any[i < length(parts) ? GI.MultiPolygon(GO.union(GO.OverlayNG(), parts[i], parts[i+1];
@@ -476,7 +522,10 @@ function _dissolve(polygons)
 end
 
 _closed(ring) = first(ring) == last(ring) ? ring : vcat(ring, [first(ring)])
-_gi_polygon(rings) = GI.Polygon([GI.LinearRing([(Float64(q[1]), Float64(q[2])) for q in _closed(r)]) for r in rings])
+function _gi_polygon(rings)
+    any(isempty, rings) && throw(ArgumentError("cannot dissolve a polygon with an empty ring"))
+    return GI.Polygon([GI.LinearRing([(Float64(q[1]), Float64(q[2])) for q in _closed(r)]) for r in rings])
+end
 
 # A closed ring as GeoJSON positions, counter-clockwise when `outer`, else clockwise.
 function _geojson_ring(ring, outer)
@@ -486,14 +535,34 @@ function _geojson_ring(ring, outer)
     return (twice_area > 0) == outer ? pts : reverse(pts)
 end
 
-"The features whose `properties[key]` is in `keep`: the geometry of a zoomed map."
-geo_subset(geo, keep; key = "AGS") = Dict{String,Any}("type" => "FeatureCollection",
-    "features" => Any[f for f in geo["features"] if f["properties"][key] in keep])
+"""
+    geo_subset(geo, keep; key = "AGS") -> FeatureCollection
+
+Select every part of the regions in `keep` from a GeoJSON FeatureCollection
+or a vector such as the result of `merge_features_by_key`. A list or set of
+IDs selects by exact text (`1` matches `"1"`, but not `"01"`). Each source
+must have valid IDs as for `merge_features_by_key`. Features stay in input
+order. Unknown IDs and repeated selectors add no features.
+"""
+function geo_subset(geo, keep; key = "AGS")
+    selected = _selection(keep, key)
+    return Dict{String,Any}("type" => "FeatureCollection", "features" => _select_features(geo, selected, key))
+end
+
+_selection(keep, key) = Set(_ids(keep, key, "selector"))
+function _selection(keep::Set{String}, key)
+    for (i, id) in enumerate(keep)
+        _id_text(id, key, "selector", i)
+    end
+    return keep
+end
+
+_select_features(geo, selected, key) = Any[f for (id, f) in _identified(_features(geo), key) if id in selected]
 
 # The features of a GeoJSON object: a FeatureCollection, a Feature, a bare
 # geometry or a vector of features.
 _features(g::AbstractVector) = g
-_features(g::AbstractDict) = _features(Val(Symbol(g["type"])), g)
+_features(g::AbstractDict) = _features(Val(Symbol(get(g, "type", "FeatureCollection"))), g)
 _features(::Val{:FeatureCollection}, g) = g["features"]
 _features(::Val{:Feature}, g) = Any[g]
 _features(::Val, g) = Any[Dict{String,Any}("type" => "Feature", "properties" => Dict{String,Any}(), "geometry" => g)]
@@ -558,14 +627,14 @@ area, not merely its bounding box. In the order of `level_geo`.
 function frame_neighbours(level_geo, region; key = "AGS", frame = nothing, margin = 0.12, aspect = (0.7, 1.6))
     lo, hi = aspect
     0 < lo <= hi || throw(ArgumentError("frame_neighbours: `aspect` is (lowest, highest) width/height ratio, 0 < lowest <= highest; got $(repr(aspect))"))
-    feats = _features(level_geo)
-    own(f) = string(get(f["properties"], string(key), nothing)) == string(region)
-    target = frame === nothing ? Any[f for f in feats if own(f)] : frame
+    selected = _id_text(region, key, "selector", 1)
+    feats = collect(_identified(_features(level_geo), key))
+    target = frame === nothing ? Any[f for (id, f) in feats if id == selected] : frame
     isempty(_features(target)) && throw(ArgumentError(
         "frame_neighbours: no feature of the level has $(key) = $(repr(string(region))), so there is nothing to frame on"))
     areas = _shown_areas(frame_box(target; margin), lo, hi)
-    return String[string(f["properties"][string(key)]) for f in feats
-                  if !own(f) && get(f, "geometry", nothing) !== nothing && _meets(f["geometry"], areas)]
+    return String[id for (id, f) in feats
+                  if id != selected && get(f, "geometry", nothing) !== nothing && _meets(f["geometry"], areas)]
 end
 
 # What a map fitted to `box` shows at width/height ratios lo to hi, as two
@@ -662,14 +731,16 @@ _geo_key(k) = string(k)
 
 # The features of `geo` whose key matches a row of `rows`.
 function _keyed_features(geo, rows, key)
-    keep = Set(string(k) for k in Tables.getcolumn(Tables.columns(rows), Symbol(_data_key(key))))
-    gk = _geo_key(key)
-    return Any[f for f in _features(geo) if string(get(f["properties"], gk, nothing)) in keep]
+    keep = Set(_table_ids(Tables.columns(rows), _data_key(key)))
+    return _select_features(geo, keep, _geo_key(key))
 end
 
 # The regions a table names, their shapes looked up in its `geo` by key (by the
 # browser when `geo` is an address).
-_keyed_shapes(c, proj) = AoV.data(c.rows) * AoV.mapping(_data_key(c.key)) * _regions(c.geo; key = c.key, projection = proj)
+function _keyed_shapes(c, proj)
+    _check_join(c.rows, c.geo, c.key)
+    return AoV.data(c.rows) * AoV.mapping(_data_key(c.key)) * _regions(c.geo; key = c.key, projection = proj)
+end
 
 # --- Grid cells as longitude/latitude boxes -------------------------------------
 
@@ -745,12 +816,10 @@ function cell_box_table(geo; key, tolerance = 0.02)
     k = string(key)
     ids = Any[]
     west, south, east, north = Float64[], Float64[], Float64[], Float64[]
-    for (i, f) in enumerate(_features(geo))
+    for (_, f) in _identified(_features(geo), k)
         g = get(f, "geometry", nothing)
         g === nothing && continue
-        props = get(f, "properties", nothing)
-        (props isa AbstractDict && haskey(props, k)) || throw(ArgumentError(
-            "cell_box_table: feature $i has no property $(repr(k)), the key the box table is joined on"))
+        props = f["properties"]
         w, s, e, n = _cell_box(g, props[k], tolerance)
         push!(ids, props[k]); push!(west, w); push!(south, s); push!(east, e); push!(north, n)
     end
@@ -785,6 +854,19 @@ _area(::Val, g) = 0.0
 _cell_table(c::CellBoxes{String}) = nothing
 _cell_table(c::CellBoxes) = Tables.columns(c.boxes)
 
+# Check both local sources even when the browser does the lookup and Julia
+# needs neither a frame nor labels. A URL alone carries no IDs to inspect.
+function _check_join(rows, geo, key)
+    foreach(identity, _table_ids(Tables.columns(rows), _data_key(key)))
+    _check_geometry(geo, _geo_key(key))
+end
+_check_geometry(::AbstractString, key) = nothing
+_check_geometry(geo, key) = foreach(identity, _identified(_features(geo), key))
+function _check_geometry(c::CellBoxes, key)
+    t = _cell_table(c)
+    t === nothing || foreach(identity, _table_ids(t, key))
+end
+
 # `frame = :auto` measures cells by their boxes: all of them, or those `rows` names.
 _measured(c::CellBoxes, what) = _cell_bounds(c, nothing, nothing, what)
 _measured_rows(c::CellBoxes, o, what) = _cell_bounds(c, o.rows, o.key, what)
@@ -794,11 +876,11 @@ function _cell_bounds(c, rows, key, what)
         "choropleth: `frame = :auto` frames the map on $what, whose cells are given by address only ($(repr(c.boxes))), " *
         "so their bounds are not known here. Give the box table with its address, `cell_boxes(by_url(table, url))`, " *
         "or pass `frame` = the region's GeoJSON, a box you computed together with `frame_margin = 0`, or `frame = nothing`"))
-    keep = rows === nothing ? nothing : Set(string(k) for k in Tables.getcolumn(Tables.columns(rows), Symbol(_data_key(key))))
-    ids = keep === nothing ? nothing : Tables.getcolumn(t, Symbol(_geo_key(key)))
+    keep = rows === nothing ? nothing : Set(_table_ids(Tables.columns(rows), _data_key(key)))
+    ids = keep === nothing ? nothing : collect(_table_ids(t, _geo_key(key)))
     w, s, e, n = Inf, Inf, -Inf, -Inf
     for (i, (bw, bs, be, bn)) in enumerate(zip(_edges(t)...))
-        keep === nothing || string(ids[i]) in keep || continue
+        keep === nothing || ids[i] in keep || continue
         w, s, e, n = min(w, bw), min(s, bs), max(e, be), max(n, bn)
     end
     isfinite(w) || throw(ArgumentError("choropleth: `frame = :auto` frames the map on $what, but none of them has a box"))
@@ -916,48 +998,52 @@ end
 
 # Each region's (lon, lat) label position, NaN where there is none: the
 # centroid of its largest polygon in parsed geometry, or the app's columns.
-function _label_positions(cols, ::Nothing, geo::Union{AbstractDict,AbstractVector}, gk)
-    pts = Dict(string(f["properties"][_geo_key(gk)]) => _label_point(f["geometry"])
-               for f in _features(geo) if f["geometry"] !== nothing)
-    ps = [get(pts, string(k), (NaN, NaN)) for k in cols[_data_key(gk)]]
-    return first.(ps), last.(ps)
-end
-_label_positions(cols, at::Union{AbstractDict,AbstractVector}, geo, gk) = _label_positions(cols, nothing, at, gk)
-_label_positions(cols, at::Tuple{Symbol,Symbol}, geo, gk) =
-    ([missingish(v) ? NaN : Float64(v) for v in cols[at[1]]], [missingish(v) ? NaN : Float64(v) for v in cols[at[2]]])
-_label_positions(cols, ::Nothing, geo::AbstractString, gk) = throw(ArgumentError(
+_label_points(geo::Union{AbstractDict,AbstractVector}, key) =
+    Dict(id => _label_point(f["geometry"]) for (id, f) in _identified(_features(geo), key)
+         if get(f, "geometry", nothing) !== nothing)
+_label_points(geo::AbstractString, key) = throw(ArgumentError(
     "choropleth: `labels` puts each name at its region's centroid, but the regions' geometry is given by address " *
     "($(repr(geo))), so it is not known here. Pass `label_at = (:lon, :lat)` columns of `values`, " *
     "or `label_at` = the regions' parsed GeoJSON (only the name points enter the spec)"))
 # A cell's name goes at the centre of its box.
-function _label_positions(cols, ::Nothing, c::CellBoxes, gk)
+function _label_points(c::CellBoxes, key)
     t = _cell_table(c)
     t === nothing && throw(ArgumentError(
         "choropleth: `labels` puts each name at the centre of its cell, but the cells are given by address only " *
         "($(repr(c.boxes))), so their boxes are not known here. Give the box table with its address, " *
         "`cell_boxes(by_url(table, url))`, or pass `label_at = (:lon, :lat)` columns of `values`"))
-    centres = Dict(string(k) => ((w + e) / 2, (s + n) / 2)
-                   for (k, w, s, e, n) in zip(Tables.getcolumn(t, Symbol(_geo_key(gk))), _edges(t)...))
-    ps = [get(centres, string(k), (NaN, NaN)) for k in cols[_data_key(gk)]]
-    return first.(ps), last.(ps)
+    return Dict(id => ((w + e) / 2, (s + n) / 2) for (id, w, s, e, n) in zip(_table_ids(t, key), _edges(t)...))
 end
-_label_positions(cols, ::Nothing, ::Nothing, gk) = throw(ArgumentError(
+_label_points(::Nothing, key) = throw(ArgumentError(
     "choropleth: names from a table of their own need `at`: `labels = (; rows, text, at = (:lon, :lat))` or `at` = their regions' GeoJSON"))
-_label_positions(cols, at, geo, gk) = throw(ArgumentError("choropleth: `label_at` is `(:lon_column, :lat_column)` or a GeoJSON object; got $(repr(at))"))
+_label_points(at, key) = throw(ArgumentError("choropleth: `label_at` is `(:lon_column, :lat_column)`, GeoJSON or cell boxes; got $(repr(at))"))
 
 _at_columns(at::Tuple) = at
 _at_columns(at) = ()
 
-# Names the app moved off a neighbour's: `moved` maps a region's key to its
-# (lon, lat). One table serves every level, so a key the rows do not hold is no error.
-_moved_positions(lon, lat, cols, gk, ::Nothing) = (lon, lat)
-function _moved_positions(lon, lat, cols, gk, moved)
-    kc = _data_key(gk)
-    haskey(cols, kc) || throw(ArgumentError(
-        "choropleth: moving names needs the key column :$kc in the labelled rows (columns: $(join(keys(cols), ", ")))"))
-    to = Dict(string(k) => (Float64(v[1]), Float64(v[2])) for (k, v) in moved)
-    ps = [get(to, string(k), (x, y)) for (k, x, y) in zip(cols[kc], lon, lat)]
-    return first.(ps), last.(ps)
+function _label_positions(cols, at, geo, key, moved)
+    explicit = at isa Tuple{Symbol,Symbol}
+    ids = explicit && moved === nothing ? nothing : collect(_table_ids(cols, _data_key(key)))
+    if explicit
+        coord(c) = [missingish(v) ? NaN : Float64(v) for v in cols[c]]
+        lon, lat = coord(at[1]), coord(at[2])
+    else
+        pts = _label_points(at === nothing ? geo : at, _geo_key(key))
+        ps = [get(pts, id, (NaN, NaN)) for id in ids]
+        lon, lat = first.(ps), last.(ps)
+    end
+    moved === nothing && return lon, lat
+
+    # A shared move table can contain names from other levels. A move can
+    # reposition a shape's name only if that shape supplied a starting point.
+    seen = Dict{String,Any}()
+    to = Dict(_checked_id!(seen, k, _data_key(key), "move", i) => (Float64(v[1]), Float64(v[2]))
+              for (i, (k, v)) in enumerate(moved))
+    for (i, id) in enumerate(ids)
+        explicit || (isfinite(lon[i]) && isfinite(lat[i])) || continue
+        haskey(to, id) && ((lon[i], lat[i]) = to[id])
+    end
+    return lon, lat
 end
 
 # Names on the coloured regions (`labels = :name`, a column of `values`), or on
@@ -1051,7 +1137,7 @@ function _name_layers(rows, text_col, at, geo, gk, moved; clip, handle = nothing
     for c in (text_col, _at_columns(at)...)
         haskey(cols, c) || throw(ArgumentError("choropleth: no column :$c in the labelled rows (columns: $(join(keys(cols), ", ")))"))
     end
-    lon, lat = _moved_positions(_label_positions(cols, at, geo, gk)..., cols, gk, moved)
+    lon, lat = _label_positions(cols, at, geo, gk, moved)
     keep = [i for i in eachindex(lon) if isfinite(lon[i]) && isfinite(lat[i]) && !missingish(cols[text_col][i])]
     texts = [replace(string(t), "-" => "-\n") for t in cols[text_col][keep]]
     rows = merge(map(c -> c[keep], cols),
@@ -1163,8 +1249,9 @@ A region among its neighbours:
   `outline_color` is a colour, or `:ink`: the page's text colour in light and
   dark mode.
 - `frame` is what the map is fitted to, with `frame_margin` around it
-  (`frame_box`): `:auto` frames on the outline (or the coloured regions)
-  when `context` is drawn, and fits everything otherwise; `nothing` always
+  (`frame_box`): with `context`, `:auto` frames on the outline (only the
+  named regions for a keyed outline), or on all supplied `geo` without an
+  outline. Without `context` it fits everything drawn. `nothing` always
   fits everything; a GeoJSON object frames on it. A framed map clips every
   layer at its edges, `marks` included. A geoshape layer in `marks` must use
   the same projection
@@ -1183,8 +1270,10 @@ A region among its neighbours:
   never show and is an `ArgumentError`.
   Two names that collide: `moved = Dict(region_key => (lon, lat))` in that
   table's keywords, or `label_moved` with `labels = :name`, places those names
-  there and leaves the others at their centroids; a key the rows do not hold is
-  ignored, so one table serves every level. On a framed map a name that would
+  there and leaves the others at their centroids. A move needs a finite
+  starting point from the shape or cell box. Use explicit coordinate columns
+  for independent labels. Unused keys are ignored, so one table serves
+  every level. On a framed map a name that would
   be cut at the map's edge moves inward just far enough to be whole, at every
   width; one that would have to move more than 24 px is not drawn.
 
@@ -1216,6 +1305,8 @@ function choropleth(values, geo; key = :AGS, color, tooltip = Any[], height = 44
                     lang = _page_lang())
     ctx = _context(context, key)
     outline = _outline(outline, key)
+    join_key = something(get(geoshape_kw, :key, nothing), key)
+    _check_join(values, geo, join_key)
     target = _frame_target(frame, geo, ctx, outline)
     proj = get(geoshape_kw, :projection, :mercator)
     target === nothing || (proj = _with_fit(proj, frame_box(target; margin = frame_margin)))
@@ -1225,7 +1316,7 @@ function choropleth(values, geo; key = :AGS, color, tooltip = Any[], height = 44
                AoV.config(encoding = merge(Dict{String,Any}("tooltip" => tooltip), _color_legend(values, color, lang)))
     layers = ctx === nothing ? polygons : _context_layer(ctx, proj; color = context_color, stroke, strokeWidth, clip) + polygons
     outline === nothing || (layers = layers + _outline_layer(outline, proj; color = outline_color, width = outline_width, clip))
-    labels === nothing || (layers = layers + _label_layers(values, geo, get(geoshape_kw, :key, key), labels, label_at, label_moved, tooltip; clip))
+    labels === nothing || (layers = layers + _label_layers(values, geo, join_key, labels, label_at, label_moved, tooltip; clip))
     marks === nothing || (layers = layers + (isempty(clip) ? marks : marks * AoV.visual(; clip...)))
     # A colour legend's labels that would touch are dropped (`labelOverlap`),
     # keeping at least 8 px between the ones shown.

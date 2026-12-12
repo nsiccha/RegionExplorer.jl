@@ -11,6 +11,21 @@ floor, for example `[compat] RegionExplorer = "0.1.1"`, so an environment that
 pins an older RegionExplorer commit is refused when it resolves instead of
 failing at run time.
 
+## 0.1.31
+
+- **Breaking:** Region IDs must be present, nonblank and unambiguous in each
+  input. Fix or remove unkeyed features before grouping. Give different
+  regions distinct IDs and use one representation per ID in a source.
+  Mixing `1` and `"1"` there now raises an `ArgumentError`. Local selectors
+  compare exact text across sources, so `"01"` stays distinct from `"1"`.
+- **Breaking:** A saved label move no longer creates a name when the region
+  has no usable shape or box. For independent names supply coordinate
+  columns with `label_at = (:lon, :lat)` or `labels.at`.
+- `geo_subset` accepts a feature vector directly from `merge_features_by_key`
+  and indexes a list of IDs once. It still returns a FeatureCollection.
+- `dissolve = true` skips empty polygons during union. An all-empty region
+  keeps its first properties and an empty MultiPolygon.
+
 ## 0.1.30
 
 - `captioned(...; heading = 3)` makes the chart's title its `<h3>` inside the

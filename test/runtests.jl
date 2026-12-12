@@ -173,6 +173,7 @@ end
 
 include("actions.jl")
 include("boundaries.jl")
+include("regions.jl")
 
 @testset "Maps" begin
     sq(x0, y0) = [[[x0, y0], [x0 + 1, y0], [x0 + 1, y0 + 1], [x0, y0]]]
