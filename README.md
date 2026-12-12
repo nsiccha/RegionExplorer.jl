@@ -135,14 +135,22 @@ the selected region's border on top. The outline is unfilled (Vega-Lite
 and clicks. With `context` the map frames itself on the outline (`frame =
 :auto`): every layer shares one projection fitted to `frame_box(outline)`, the
 outline's bounds plus a 12 % margin (`frame_margin`) on every side, and every
-layer is clipped at the map's edges, the app's `marks` included. `frame =
-nothing` fits everything drawn; any GeoJSON object frames on it. Without
-`context`, an outline marks the region on the full map. `labels` writes a
+layer is clipped at the map's edges, the app's `marks` included. A keyed
+outline frames only the regions named by its rows. With `context` but no
+outline, `:auto` measures **all** the supplied geometry or boxes, even
+when the coloured table names just one region. Use `frame = geo_subset(geo,
+[selected])` to zoom in. `frame = nothing` fits everything drawn. Without
+`context`, an outline marks the region on the full map.
+
+`labels` writes a
 column on each region in dark type over a white halo, at the centroid of the
 region's largest polygon (or at `label_at = (:lon, :lat)`), a double name
 broken at its hyphen. Where two names collide, `label_moved = Dict(key => (lon,
 lat))` places those and leaves the rest (`moved` with `labels = (; rows, text,
-at)`).
+at)`). A move needs a finite starting position from the shape or cell box.
+Moves for empty or unmatched regions are ignored. To place names independently
+of the shapes, supply `label_at = (:lon, :lat)` or `at = (:lon, :lat)` in
+the separate label table.
 
 Which neighbours to draw: `frame_neighbours(level_geo, selected)` gives the
 keys of the regions the framed map shows (the frame box, plus what the map's
@@ -197,13 +205,15 @@ choropleth(state_rows, states; key = :SN_L, color = nothing, marks = stations,
 Any of a map's geometries can be its address instead of the parsed GeoJSON:
 `geo`, and `context`'s and `outline`'s `geo`. The browser fetches each file
 once, and every page and zoom fragment carries only its rows. An outline by
-address names its regions with rows, as `context` does:
+address names its regions with rows, as `context` does. Here `bezirke` is the
+local feature vector [built below](#a-coarser-levels-map-from-a-finer-one).
+Only the selected district's bounds enter the frame.
 
 ```julia
 choropleth(units, "/geo/zones.geojson"; key = :zone, color = :share => "Anteil (%)",
            context = (; rows = neighbours, geo = "/geo/bezirke.geojson", key = :bezirk),
            outline = (; rows = (; bezirk = [selected]), geo = "/geo/bezirke.geojson", key = :bezirk),
-           frame = geo_subset(bezirke, Set([selected]); key = "bezirk"))
+           frame = geo_subset(bezirke, [selected]; key = "bezirk"))
 ```
 
 Whatever needs coordinates comes from what the app passes, since the server
@@ -228,7 +238,22 @@ shows only its own border:
 
 ```julia
 bezirke = merge_features_by_key(ortsteile["features"], "bezirk"; dissolve = true)
+district = geo_subset(bezirke, [selected]; key = "bezirk")
 ```
+
+The result of the merge is a vector in first-seen order. Each group keeps
+its first feature's properties. Union skips empty polygons and keeps an
+all-empty group as an empty MultiPolygon. `geo_subset` takes the vector or
+a FeatureCollection and returns a FeatureCollection. A list or set selects
+every matching part once in input order. Unknown IDs select nothing.
+
+**Region IDs** must be present and nonblank. Fix or remove features with
+absent, null or missing IDs before grouping. In each input, give each ID
+one representation. Mixing `1` and `"1"` in the same source is ambiguous
+and raises an `ArgumentError`. Across inputs, local lookups compare exact
+text, so `frame_neighbours` results select numeric IDs too. `"01"`, `"1"`
+and `" 1 "` remain distinct. For the browser's join, use the same key type
+in the rows and boundary data. Check files served by URL when building them.
 
 Borders between parts disappear; an area no part covers stays a hole; islands
 and exclaves stay separate polygons. The union is GeometryOps' exact OverlayNG
