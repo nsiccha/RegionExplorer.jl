@@ -353,7 +353,7 @@ end
     @test occursin("data-htmxo-leaf=\"K1\"", t) && occursin("/kita/K1", t)
     @test occursin("Neumünster", t) && occursin("Flensburg", t)
     @test occursin("Zahl der Kinder", t)            # column help in the header
-    @test occursin("data-sort-value=\"10.0\"", t)
+    @test occursin("data-sort-value=\"10\"", t)
     @test !occursin("No matching rows", t)          # German table texts
     @test !occursin("hx-get=\"/", replace(t, "/kita/" => ""))  # regrouping needs no route
     # Nested levels (pills) work the same way.
@@ -368,10 +368,17 @@ end
     @test occursin("data-htmxo-number=\"10\"", flat) && occursin("data-htmxo-number=\"30\"", flat)
     @test occursin(r"<td[^>]*data-htmxo-number=\"\"[^>]*>–</td>", flat)
     @test !occursin("data-htmxo-number", html(RegionExplorer._cell(columns[1], rows[1])))
-    share = html(numcell("12,3 %", 0.123))
-    @test occursin("data-sort-value=\"0.123\"", share) && occursin("data-htmxo-number=\"0.123\"", share)
-    @test occursin("data-htmxo-number=\"1234\"", html(numcell("1.234", 1234)))
-    @test occursin("data-htmxo-number=\"1\"", html(numcell("ja", true)))
+    # Custom labels must not change the stored number or promote it to Float64.
+    formatted = (h.strong("30"), " %")
+    for (text, value, key) in (("12,3 %", 0.123, "0.123"), ("1.234", 1234, "1234"),
+                               ("ja", true, "1"), ("nein", false, "0"),
+                               (formatted, 0.3f0, "0.3"),
+                               (h.small("large"), Int64(2)^53 + 1, "9007199254740993"))
+        cell = html(numcell(text, value))
+        @test occursin("data-sort-value=\"$key\"", cell)
+        @test occursin("data-htmxo-number=\"$key\"", cell)
+    end
+    @test occursin("<strong>30</strong> %", html(numcell(formatted, 0.3f0)))
     # A missing result still belongs to a numeric column, even when it is
     # `nothing` and the caller supplies markup as the visible placeholder.
     absent = [(id = "A$i", n = v) for (i, v) in enumerate((missing, nothing, NaN, Inf, -Inf))]
