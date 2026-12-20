@@ -3,13 +3,10 @@ using RegionExplorer
 using HTMXObjects
 using AlgebraOfVega
 
-html(x) = sprint(show, "text/html", x)
+include("action_fixtures.jl")
 
 @testset "Action strings round-trip" begin
-    # These are data, including every JSON control character, not JavaScript.
-    samples = ["", "Kreis-01004", "Süd \"A\" \\ B", join(Char.(0:31)),
-               "</ScRiPt><script>unexpected()</script>", "<!--", "a\u2028b\u2029c", "🗺 & < >"]
-    for s in samples
+    for s in action_queries()
         encoded = RegionExplorer._js_string(s)
         @test AlgebraOfVega.JSON.parse(encoded) == s
         @test !any(c -> c < ' ' || c in ('<', '\u2028', '\u2029'), encoded)
@@ -17,13 +14,8 @@ html(x) = sprint(show, "text/html", x)
     @test RegionExplorer._js_string(:karte) == "\"karte\""
     @test RegionExplorer._js_string(12) == "\"12\""
 
-    # Check the public link's serialized action after HTML attribute decoding.
-    decode(s) = replace(replace(s, "&quot;" => "\"", "&#39;" => "'", "&lt;" => "<", "&gt;" => ">"), "&amp;" => "&")
-    for q in samples
-        entry = (; key = "a", text = "A", url = "/region/a", page = "/?region=a", table = "#t", q)
-        link = html(zoom_link(entry; target = "#map"))
-        action = match(r"data-region-action=\"([^\"]*)\"", link).captures[1]
-        @test AlgebraOfVega.JSON.parse(decode(action)) == Dict("table" => "#t", "q" => q)
+    for q in action_queries()
+        @test AlgebraOfVega.JSON.parse(link_action(q; table = "#t")) == Dict("table" => "#t", "q" => q)
     end
 end
 
@@ -108,4 +100,3 @@ end
     @test occursin("--pico-contrast-background", css) && occursin("span[aria-current]", css) &&
           occursin("button[aria-pressed=\"true\"]", css)
 end
-
