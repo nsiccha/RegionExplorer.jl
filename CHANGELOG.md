@@ -11,6 +11,14 @@ floor, for example `[compat] RegionExplorer = "0.1.1"`, so an environment that
 pins an older RegionExplorer commit is refused when it resolves instead of
 failing at run time.
 
+## 0.1.33
+
+- `numcell` and numeric `explorer_table` columns now use HTMXObjects 0.1.310
+  for custom content. Sort keys and CSV fields keep the number's own
+  precision. For example, `0.3f0` exports as `0.3`, and integer sort keys
+  retain every digit. Boolean values still use 1 and 0, and absent values
+  still leave both fields blank.
+
 ## 0.1.32
 
 - In `explorer_table`, a column whose `value(row)` returns `nothing` now

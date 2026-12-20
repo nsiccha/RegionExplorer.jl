@@ -336,18 +336,13 @@ A table cell that shows `text` and stands for the number `value`: it sorts by
 `value` (`data-sort-value`), and the table's ⬇ CSV writes `value` itself
 (`data-htmxo-number`: `0.123`, `1234`) instead of the shown text (`12,3 %`,
 `1.234`); HTMXObjects right-aligns it as a number cell. A missing value
-(`missing`, `nothing`, NaN, ±Inf) leaves both empty.
+(`missing`, `nothing`, NaN, ±Inf) leaves both empty. Booleans use 1 and 0.
+The sort key and CSV keep the number's own precision, so `0.3f0` writes `0.3`.
 """
-numcell(text, value) = missingish(value) ?
-    h.td(_splat(text)...; data_sort_value = "", data_htmxo_number = "") :
-    h.td(_splat(text)...; data_sort_value = string(Float64(value)), data_htmxo_number = _exact_number(value))
-
-# The number a CSV writes, as HTMXObjects' `number_cell` writes it: an integer
-# as itself (`true`/`false` as 1/0, as it sorts), any other real in Julia's
-# shortest round-trip form.
-_exact_number(x::Integer) = string(x)
-_exact_number(x::Bool) = string(Int(x))
-_exact_number(x::Real) = string(Float64(x))
+function numcell(text, value)
+    missingish(value) && return number_cell(missing, text; data_sort_value = "")
+    return number_cell(value isa Bool ? Int(value) : value, text)
+end
 
 # --- Simulated-data labelling -------------------------------------------------
 
