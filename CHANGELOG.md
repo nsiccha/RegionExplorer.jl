@@ -11,6 +11,12 @@ floor, for example `[compat] RegionExplorer = "0.1.1"`, so an environment that
 pins an older RegionExplorer commit is refused when it resolves instead of
 failing at run time.
 
+## 0.1.32
+
+- In `explorer_table`, a column whose `value(row)` returns `nothing` now
+  keeps its displayed content with an empty numeric sort key and CSV field,
+  just like `missing`. Omit `value` to sort and export the displayed text.
+
 ## 0.1.31
 
 - **Breaking:** Region IDs must be present, nonblank and unambiguous in each

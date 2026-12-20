@@ -8,23 +8,12 @@ Base.size(s::CountedSelectors) = size(s.ids)
 Base.getindex(s::CountedSelectors, i::Int) = (s.visits[] += 1; s.ids[i])
 
 @testset "Region IDs, shapes and map labels" begin
-    square(x) = [[[x, 50.0], [x+1, 50.0], [x+1, 51.0], [x, 51.0], [x, 50.0]]]
-    feature(id, coords; name = string(id), type = "Polygon") = Dict{String,Any}(
-        "type" => "Feature", "properties" => Dict{String,Any}("AGS" => id, "name" => name),
-        "geometry" => Dict{String,Any}("type" => type, "coordinates" => coords))
-    fc(fs) = Dict{String,Any}("type" => "FeatureCollection", "features" => fs)
+    square(x) = [ring(x, 50.0, x+1, 51.0)]
+    feature(id, coords; name = string(id), type = "Polygon") =
+        feat(id, geometry(type, coords); name)
     coords(f) = f["geometry"]["coordinates"]
     ids(geo) = [f["properties"]["AGS"] for f in geo["features"]]
     lower(rows, geo; kw...) = AlgebraOfVega.to_vegalite(choropleth(rows, geo; color = nothing, kw...))
-    function message(f)
-        try
-            f()
-            return ""
-        catch err
-            err isa ArgumentError || rethrow()
-            return err.msg
-        end
-    end
     a, b = feature(1, square(10)), feature(2, square(11))
     rows = (; AGS = [1], name = ["One"])
     level = fc([a, b])
@@ -36,7 +25,7 @@ Base.getindex(s::CountedSelectors, i::Int) = (s.visits[] += 1; s.ids[i])
         for bad in (absent, merge(a, Dict("properties" => nothing)),
                     feature("", square(10)), feature(" \t", square(10)))
             for dissolve in (false, true)
-                msg = message(() -> merge_features_by_key([b, bad], "AGS"; dissolve))
+                msg = argument_message(() -> merge_features_by_key([b, bad], "AGS"; dissolve))
                 @test occursin("feature 2", msg) && occursin("AGS", msg)
             end
             @test_throws ArgumentError geo_subset([bad], ["unknown"])
@@ -46,7 +35,7 @@ Base.getindex(s::CountedSelectors, i::Int) = (s.visits[] += 1; s.ids[i])
             rev && reverse!(parts)
             before = deepcopy(parts)
             for dissolve in (false, true)
-                msg = message(() -> merge_features_by_key(parts, "AGS"; dissolve))
+                msg = argument_message(() -> merge_features_by_key(parts, "AGS"; dissolve))
                 @test occursin("AGS", msg) && occursin("feature $(raw === 1 || rev ? 2 : 1)", msg)
             end
             @test_throws ArgumentError geo_subset(fc(parts), [string(raw)])

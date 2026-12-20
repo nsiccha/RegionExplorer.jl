@@ -298,6 +298,12 @@ end
 
 # --- Risk helpers -------------------------------------------------------------
 
+function _risk_class(p; high = 0.6, mid = 0.3, lang = _page_lang(), labels = _texts(lang).risk)
+    missingish(p) && return (label = missing, level = missing)
+    i = p >= high ? 1 : p >= mid ? 2 : 3
+    return (label = labels[i], level = ("high", "mid", "low")[i])
+end
+
 """
     risk_level(p; high = 0.6, mid = 0.3, lang = <the page's>, labels)
 
@@ -308,21 +314,18 @@ after a dot in the class's colour: red from `high` on, amber from `mid` on, gree
 below (`explorer_assets()`; `data-risk-level` is `high`, `mid` or `low` in every
 language, `data-risk` the label).
 """
-function risk_level(p; high = 0.6, mid = 0.3, lang = _page_lang(), labels = _texts(lang).risk)
-    missingish(p) && return missing
-    return p >= high ? labels[1] : p >= mid ? labels[2] : labels[3]
+risk_level(p; kwargs...) = _risk_class(p; kwargs...).label
+
+function _risk_span(p, badge; class = "region-explorer-risk", lang = _page_lang(), kwargs...)
+    (; label, level) = _risk_class(p; lang, kwargs...)
+    ismissing(level) && return h.span("–")
+    pct = _percent(p, lang)
+    content = badge ? (label, h.br(), h.small(pct)) : (label * " (" * pct * ")",)
+    return h.span(content...; class, data_risk = label, data_risk_level = level)
 end
 
-# The risk class as a word that is the same in every language, for the styles.
-_risk_rank(p; high = 0.6, mid = 0.3, _...) = p >= high ? "high" : p >= mid ? "mid" : "low"
-
-risk_inline(p; class = "region-explorer-risk", lang = _page_lang(), kwargs...) = missingish(p) ? h.span("–") :
-    h.span(risk_level(p; lang, kwargs...) * " (" * _percent(p, lang) * ")"; class,
-           data_risk = risk_level(p; lang, kwargs...), data_risk_level = _risk_rank(p; kwargs...))
-
-risk_badge(p; class = "region-explorer-risk", lang = _page_lang(), kwargs...) = missingish(p) ? h.span("–") :
-    h.span(risk_level(p; lang, kwargs...), h.br(), h.small(_percent(p, lang)); class,
-           data_risk = risk_level(p; lang, kwargs...), data_risk_level = _risk_rank(p; kwargs...))
+risk_inline(p; kwargs...) = _risk_span(p, false; kwargs...)
+risk_badge(p; kwargs...) = _risk_span(p, true; kwargs...)
 
 _splat(x) = x isa Tuple ? x : (x,)
 
@@ -1695,8 +1698,9 @@ end
 One column of an `explorer_table`. `cell(row)` renders the row's content (a
 string, a node or a tuple of them); `value(row)` is the number the cell stands
 for. A column with a `value` sorts by it, writes it into the table's ⬇ CSV as
-an exact number (`0.123`, not `12,3 %`; an empty field when missing) and is
-right-aligned (`numcell`); without one it sorts and exports its text. `summary`
+an exact number and is right-aligned (`numcell`). If `value(row)` returns
+`missing`, `nothing`, NaN or ±Inf, the sort key and CSV field are empty.
+Omitting `value` sorts and exports the displayed text. `summary`
 is the column's value in a group row, an HTMXObjects `ColumnSummary` (`:sum`,
 `:mean`, `:ratio`, …) that the browser recomputes for every grouping. `help`
 explains the column in its header (ⓘ).
@@ -1732,8 +1736,11 @@ end
 _header(c::Column) = c.help === nothing && isempty(c.sort_keys) ? c.label :
     isempty(c.sort_keys) ? HTMXObjects.ColumnSpec(c.label; help = c.help) :
     HTMXObjects.ColumnSpec(c.label; help = c.help, sort_keys = c.sort_keys)
-_td(content, v) = v === nothing ? h.td(_splat(content)...) : numcell(content, v)
-_cell(c::Column, r) = _td(c.cell(r), c.value === nothing ? nothing : c.value(r))
+
+function _cell(c::Column, r)
+    content = c.cell(r)
+    return c.value === nothing ? h.td(_splat(content)...) : numcell(content, c.value(r))
+end
 
 """
     explorer_table(rows; columns, key, id, detail_url, groupings=nothing, group_by=nothing,
@@ -1997,9 +2004,10 @@ const _LAYOUT_JS = """
     var t = e.detail.target;
     if(t && t.matches && t.matches('.region-explorer-body')) t.style.minHeight = t.offsetHeight + 'px';
   });
+  function loading(z){ return !z.querySelector('.region-explorer-region') && !!z.querySelector('[hx-trigger]'); }
   document.addEventListener('htmx:afterSettle', function(){
     document.querySelectorAll('.region-explorer-body').forEach(function(z){
-      if(z.style.minHeight && (z.querySelector('.region-explorer-region') || !z.querySelector('[hx-trigger]'))) z.style.minHeight = '';
+      if(z.style.minHeight && !loading(z)) z.style.minHeight = '';
     });
   });
   // The open tab kept across a zoom: a swap into a target that holds a tabset
@@ -2013,7 +2021,6 @@ const _LAYOUT_JS = """
   // level in, or with nothing in it loading any more.
   var openTab = null;
   function activeTab(el){ var a = el && el.querySelector('.tabset nav a.contrast'); return a ? a.textContent.trim() : null; }
-  function loading(z){ return !z.querySelector('.region-explorer-region') && !!z.querySelector('[hx-trigger]'); }
   document.addEventListener('htmx:beforeSwap', function(e){
     var t = e.detail.target; if(!t || !t.closest || !t.closest('.region-explorer')) return;
     if(t.querySelector('.tabset')) openTab = {zone: t, name: activeTab(t), swapped: false};

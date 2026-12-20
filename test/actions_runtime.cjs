@@ -34,8 +34,6 @@ const document = {
 const window = {htmxoTableSearch: (table, query) => searches.push([table, query])};
 const context = vm.createContext({window, document, htmxoTableSearch: window.htmxoTableSearch});
 const emit = (type, event) => { for (const fn of listeners.get(type) || []) fn(event); };
-const decode = s => s.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
-
 assert(!/<\/script/i.test(fixture.script), 'a route id must not close the embedding script');
 vm.runInContext(fixture.script, context);
 for (const id of fixture.ids) {
@@ -45,8 +43,7 @@ for (const id of fixture.ids) {
 assert.equal(searches.length, 0);
 emit('aov:click', {detail: {id: 'valueOf', datum: {}}}); // not a registered route
 assert.equal(searches.length, 0);
-for (const [i, link] of fixture.links.entries()) {
-  const action = decode(link.match(/data-region-action="([^"]*)"/)[1]);
+for (const [i, action] of fixture.actions.entries()) {
   const el = {matches: () => true, getAttribute: () => action};
   emit('click', {target: {closest: () => el}, defaultPrevented: true});
   assert.deepEqual(searches.pop(), ['#chosen', fixture.queries[i]]);
