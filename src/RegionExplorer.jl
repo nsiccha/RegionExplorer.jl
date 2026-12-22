@@ -59,9 +59,7 @@ function _lang(lang::Symbol)
 end
 _lang(lang::AbstractString) = lowercase(first(split(lang, '-'))) == "de" ? :de : :en
 
-# `{name}` in a text, filled in.
-_fill(text, subs...) = replace(text, ("{" * string(k) * "}" => string(v) for (k, v) in subs)...)
-
+# RegionExplorer's own words; HTMXObjects' `fill_text` fills their `{name}`s.
 const _TEXTS = (
     de = (; display = "Anzeige:", modes = ("Nur Karte", "Karte und Ansicht", "Nur Ansicht"),
           divider = "Breite von Karte und Ansicht", divider_value = "Karte {pct} %",
@@ -167,12 +165,17 @@ function _compact_scale(a, sd, sigdigits, from)
 end
 
 _compact_text(x, e, d) = de_number(Float64(x) / 10.0^e; digits = d)
-_with_unit(s, unit) = isempty(unit) ? s : _fill(unit, :number => s)
+_with_unit(number, unit) = isempty(unit) ? number : fill_text(unit; number)
 
-# Two bounds as a range. A dash between a minus sign and a number reads as one
-# more minus ("−61–−25 Tsd."), so a range with a negative bound says "bis", as
-# HTMXObjects' `format_interval` does with German texts.
-_range_text(l, u) = l * (startswith(l, "−") || startswith(u, "−") ? " bis " : "–") * u
+# Two bounds in the unit 10^e as a range, the unit once. A dash between a minus
+# sign and a number reads as one more minus ("−61–−25 Tsd."), so a range with a
+# negative bound takes the table texts' `range_signed` ("bis").
+function _range_text(lo, hi, e, unit, d)
+    lower, upper = _compact_text(lo, e, d), _compact_text(hi, e, d)
+    (; minus, range, range_signed) = _DE_TABLE_TEXTS
+    signed = startswith(lower, minus) || startswith(upper, minus)
+    return _with_unit(fill_text(signed ? range_signed : range; lower, upper), unit)
+end
 
 """
     de_compact(x; sd = nothing, sigdigits = 2, from = 10_000)
@@ -227,7 +230,7 @@ function de_compact_interval(lo, hi; sd = nothing, sigdigits = 2, from = _DE_TAB
     (missingish(lo) || missingish(hi)) && return "–"
     lo == hi && return de_int(lo)
     e, name, d = _interval_scale(max(abs(Float64(lo)), abs(Float64(hi))), lo, hi, sd, sigdigits, from)
-    return _with_unit(_range_text(_compact_text(lo, e, d), _compact_text(hi, e, d)), name)
+    return _range_text(lo, hi, e, name, d)
 end
 
 # The texts of an estimate and of its interval, "1,40 Mio." and
@@ -239,8 +242,7 @@ function _compact_estimate_parts(est, lo, hi, sd, sigdigits, from)
     lo == hi && return de_int(est), nothing
     a = max(abs(Float64(est)), abs(Float64(lo)), abs(Float64(hi)))
     e, name, d = _interval_scale(a, lo, hi, sd, sigdigits, from)
-    return _with_unit(_compact_text(est, e, d), name),
-           "(" * _with_unit(_range_text(_compact_text(lo, e, d), _compact_text(hi, e, d)), name) * ")"
+    return _with_unit(_compact_text(est, e, d), name), "(" * _range_text(lo, hi, e, name, d) * ")"
 end
 
 """
@@ -1471,7 +1473,7 @@ function funnel(values; exposure, rate, label, xlabel, ylabel, estimate = nothin
     add(l) = (layers = layers === nothing ? l : layers + l)
     for (k, level) in enumerate(sort(collect(limits); rev = true))
         bounds = [funnel_limits(p, g * periods; level, model) for g in grid]
-        lower, upper = (_fill(t, :level => _level_text(level, lang)) for t in words.funnel_limits)
+        lower, upper = (fill_text(t; level = _level_text(level, lang)) for t in words.funnel_limits)
         table = (; funnel_x = vcat(grid, grid), funnel_y = per .* vcat(first.(bounds), last.(bounds)),
                    funnel_line = vcat(fill(lower, length(grid)), fill(upper, length(grid))))
         dash = _FUNNEL_DASHES[mod1(length(limits) - k + 1, length(_FUNNEL_DASHES))]
@@ -1834,7 +1836,7 @@ function region_body(map, view; nav = (), view_id = "region-explorer-view", lang
             h.div(class = "region-explorer-divider", role = "separator", aria_orientation = "vertical",
                   aria_label = words.divider, tabindex = "0",
                   aria_valuenow = string(_SPLIT_START), aria_valuemin = string(_SPLIT_MIN),
-                  aria_valuemax = string(_SPLIT_MAX), aria_valuetext = _fill(words.divider_value, :pct => _SPLIT_START)),
+                  aria_valuemax = string(_SPLIT_MAX), aria_valuetext = fill_text(words.divider_value; pct = _SPLIT_START)),
             h.div(id = view_id, class = "region-explorer-view")(view)))
 end
 
