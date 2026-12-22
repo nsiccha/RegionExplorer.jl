@@ -1711,9 +1711,8 @@ struct Column
 end
 
 function Column(label; cell, value = nothing, help = nothing, summary = nothing, sort_keys = ())
-    # HTMXObjects checks the keys (at least two named orders); only a column that has
-    # them needs an HTMXObjects with `sort_keys`.
-    keys = isempty(sort_keys) ? Pair{String,Any}[] : HTMXObjects.ColumnSpec(label; sort_keys).sort_keys
+    # HTMXObjects checks the keys (at least two named orders).
+    keys = ColumnSpec(label; sort_keys).sort_keys
     any(k -> last(k) === nothing, keys) && throw(ArgumentError(string("Column(", repr(label),
         "): explorer_table computes each cell's sort values, so every sort key needs its function, ",
         "`name => row -> value` or `interval_sort_keys(est, lo, hi; texts)`")))
@@ -1722,9 +1721,7 @@ function Column(label; cell, value = nothing, help = nothing, summary = nothing,
     return Column(label, cell, value, help, summary, keys)
 end
 
-_header(c::Column) = c.help === nothing && isempty(c.sort_keys) ? c.label :
-    isempty(c.sort_keys) ? HTMXObjects.ColumnSpec(c.label; help = c.help) :
-    HTMXObjects.ColumnSpec(c.label; help = c.help, sort_keys = c.sort_keys)
+_header(c::Column) = ColumnSpec(c.label; help = c.help, sort_keys = c.sort_keys)
 
 function _cell(c::Column, r)
     content = c.cell(r)
