@@ -1574,8 +1574,8 @@ function _zoom_link(e, target)
     e.page === nothing || (attrs = merge(attrs, (; hx_push_url = e.page)))
     get(e, :current, false) && (attrs = merge(attrs, (; aria_current = "true")))
     if get(e, :table, nothing) !== nothing
-        attrs = merge(attrs, (; data_region_action = "{\"table\":" * _js_string(e.table) *
-            ",\"q\":" * _js_string(something(get(e, :q, nothing), "")) * "}"))
+        action = (; table = string(e.table), q = string(something(get(e, :q, nothing), "")))
+        attrs = merge(attrs, (; data_region_action = _js_literal(action)))
     end
     return h.a(e.text; attrs...)
 end
@@ -1591,10 +1591,10 @@ breadcrumb(entries; target) = h.nav(aria_label = "breadcrumb", class = "region-e
     h.ul((h.li(i == length(entries) ? h.strong(e.text) : _zoom_link(e, target))
           for (i, e) in enumerate(entries))...))
 
-# JSON strings for action attributes and script literals. JSON owns control
+# JSON for action attributes and script literals. JSON owns control
 # character escaping; escaping '<' also keeps a route id from closing an HTML
 # script element. The two Unicode separators stay safe in JavaScript strings.
-_js_string(s) = replace(AoV.JSON.json(string(s)), '<' => "\\u003c", '\u2028' => "\\u2028", '\u2029' => "\\u2029")
+_js_literal(x) = replace(AoV.JSON.json(x), '<' => "\\u003c", '\u2028' => "\\u2028", '\u2029' => "\\u2029")
 
 # --- Chart clicks: update the table in place --------------------------------------
 
@@ -1640,7 +1640,7 @@ opens its page (Ctrl/Cmd-click). The script may sit in the page body: running
 it again (Back restores the body) updates the routes without adding listeners.
 """
 function chart_click_script(routes::AbstractDict)
-    entries = join(["  routes[" * _js_string(k) * "] = " * v * ";" for (k, v) in routes], "\n")
+    entries = join(["  routes[" * _js_literal(string(k)) * "] = " * v * ";" for (k, v) in routes], "\n")
     return """
 (function(){
   var installed = window.regionExplorerRoutes;
@@ -2094,7 +2094,7 @@ the library versions, …) goes to `pico_page`.
 """
 function explorer_page(content; title, head_title = title, nav = Pair[], base = "",
                        assets = "assets/vendor", vega = (;),
-                       lang = something(HTMXObjects.page_lang(), "de"),
+                       lang = _page_lang(),
                        error_texts = HTMXObjects.error_texts(_lang(lang)), extra_head = Any[], kw...)
     own = Any[explorer_assets()...]
     vega === nothing || append!(own, AoV.vega_head(; vega...))
