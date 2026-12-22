@@ -1457,12 +1457,12 @@ function funnel(values; exposure, rate, label, xlabel, ylabel, estimate = nothin
     # The limit curves on a geometric grid, so they stay smooth where they bend
     # most (the small units), and the pooled rate as a line along them.
     grid = exp.(range(log(0.9 * minimum(x)), log(1.05 * maximum(x)); length = 100))
-    line_tip = AoV.config(encoding = Dict("tooltip" => Any[
-        Dict("field" => "funnel_line", "title" => words.funnel_line),
-        Dict("field" => "funnel_x", "title" => xlabel, "format" => ",~f"),
-        Dict("field" => "funnel_y", "title" => ylabel, "format" => fmt)]))
-    layers = nothing
-    add(l) = (layers = layers === nothing ? l : layers + l)
+    tip(field, title, format...) = Dict("field" => field, "title" => title, ("format" => f for f in format)...)
+    tips(entries...) = AoV.config(encoding = Dict("tooltip" => Any[entries...]))
+    exposure_tip = tip("funnel_x", xlabel, ",~f")
+    line_tip = tips(tip("funnel_line", words.funnel_line), exposure_tip, tip("funnel_y", ylabel, fmt))
+    layers = Any[]
+    add(l) = push!(layers, l)
     for (k, level) in enumerate(sort(collect(limits); rev = true))
         bounds = [funnel_limits(p, g * periods; level, model) for g in grid]
         lower, upper = (fill_text(t; level = _level_text(level, lang)) for t in words.funnel_limits)
@@ -1475,19 +1475,15 @@ function funnel(values; exposure, rate, label, xlabel, ylabel, estimate = nothin
     mean_line = (; funnel_x = [first(grid), last(grid)], funnel_y = fill(per * p, 2), funnel_line = fill(words.funnel_pooled, 2))
     add(AoV.data(mean_line) * AoV.mapping(X, Y) * AoV.visual(AoV.Makie.Lines; color = _FUNNEL_GREY) * line_tip)
 
-    point_tip = AoV.config(encoding = Dict("tooltip" => Any[
-        Dict("field" => string(label_col), "title" => label_title),
-        Dict("field" => "funnel_x", "title" => xlabel, "format" => ",~f"),
-        Dict("field" => "funnel_observed", "title" => series[1], "format" => fmt),
-        (estimated === nothing ? () : (Dict("field" => "funnel_estimate", "title" => series[2], "format" => fmt),))...,
-        tooltip...]))
+    point_tip = tips(tip(string(label_col), label_title), exposure_tip, tip("funnel_observed", series[1], fmt),
+                     (estimated === nothing ? () : (tip("funnel_estimate", series[2], fmt),))..., tooltip...)
     points(y, name, rows = eachindex(x)) = merge(map(c -> c[rows], base),
         (; funnel_x = x[rows], funnel_y = identity.(y[rows]), funnel_series = fill(name, length(rows)), funnel_observed = observed[rows],
            (estimated === nothing ? (;) : (; funnel_estimate = identity.(estimated[rows])))...))
     if estimated === nothing
         add(AoV.data(points(observed, series[1])) * AoV.mapping(X, Y) *
             AoV.visual(AoV.Makie.Scatter; color = last(_FUNNEL_COLORS), markersize = 8) * point_tip)
-        return layers * AoV.config(; height) * POINTER * _chart_locale(lang)
+        return foldl(+, layers) * AoV.config(; height) * POINTER * _chart_locale(lang)
     end
     has = findall(!ismissing, estimated)
     shown = Float64.(estimated[has])
@@ -1500,7 +1496,7 @@ function funnel(values; exposure, rate, label, xlabel, ylabel, estimate = nothin
         AoV.visual(AoV.Makie.Scatter; filled = false, markersize = 8) * point_tip)
     add(AoV.data(points(estimated, series[2], has)) * AoV.mapping(X, Y; color) *
         AoV.visual(AoV.Makie.Scatter; markersize = 8) * point_tip)
-    return layers * AoV.config(; height, config = Dict("legend" => Dict("orient" => "top")),
+    return foldl(+, layers) * AoV.config(; height, config = Dict("legend" => Dict("orient" => "top")),
                                scales = AoV.scales(Color = (; categories = collect(series), palette = collect(_FUNNEL_COLORS)))) *
            POINTER * _chart_locale(lang)
 end
