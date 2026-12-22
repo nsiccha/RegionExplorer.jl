@@ -493,16 +493,13 @@ function merge_features_by_key(features, key; dissolve = false)
             append!(coords_by_key[k], coords)
         end
     end
-    merged = Any[]
-    for k in order
-        push!(merged, Dict{String,Any}(
-            "type" => "Feature", "properties" => props_by_key[k],
-            "geometry" => Dict{String,Any}("type" => "MultiPolygon",
-                                           "coordinates" => dissolve ? _dissolve(coords_by_key[k]) :
-                                                                       coords_by_key[k])))
-    end
-    return merged
+    return Any[_feature(_geometry("MultiPolygon", dissolve ? _dissolve(coords_by_key[k]) : coords_by_key[k]),
+                        props_by_key[k]) for k in order]
 end
+
+_geometry(type, coordinates) = Dict{String,Any}("type" => type, "coordinates" => coordinates)
+_feature(geometry, properties = Dict{String,Any}()) =
+    Dict{String,Any}("type" => "Feature", "properties" => properties, "geometry" => geometry)
 
 # The union of GeoJSON polygon coordinates, as GeoJSON MultiPolygon coordinates.
 # GeometryOps has no union of many polygons, so pairs are merged level by level;
@@ -531,8 +528,7 @@ end
 function _geojson_ring(ring, outer)
     pts = Any[Any[Float64(GI.x(q)), Float64(GI.y(q))] for q in GI.getpoint(ring)]
     pts = _closed(pts)
-    twice_area = sum(pts[i][1] * pts[i+1][2] - pts[i+1][1] * pts[i][2] for i in 1:length(pts)-1)
-    return (twice_area > 0) == outer ? pts : reverse(pts)
+    return (first(_ring_moments(pts)) > 0) == outer ? pts : reverse(pts)
 end
 
 """
@@ -565,7 +561,7 @@ _features(g::AbstractVector) = g
 _features(g::AbstractDict) = _features(Val(Symbol(get(g, "type", "FeatureCollection"))), g)
 _features(::Val{:FeatureCollection}, g) = g["features"]
 _features(::Val{:Feature}, g) = Any[g]
-_features(::Val, g) = Any[Dict{String,Any}("type" => "Feature", "properties" => Dict{String,Any}(), "geometry" => g)]
+_features(::Val, g) = Any[_feature(g)]
 
 # Every (lon, lat) position of a GeoJSON object, passed to `f`.
 _positions(f, g::AbstractVector) = foreach(x -> _positions(f, x), g)
@@ -575,6 +571,20 @@ _positions(f, ::Val{:Feature}, g) = g["geometry"] === nothing ? nothing : _posit
 _positions(f, ::Val{:GeometryCollection}, g) = _positions(f, g["geometries"])
 _positions(f, ::Val, g) = _coords(f, g["coordinates"])
 _coords(f, c) = isempty(c) ? nothing : first(c) isa Real ? f(Float64(c[1]), Float64(c[2])) : foreach(x -> _coords(f, x), c)
+
+# The (west, south, east, north) of the positions `each(f)` passes to `f`,
+# infinite when there are none.
+function _bounds(each)
+    w, s, e, n = Inf, Inf, -Inf, -Inf
+    each() do x, y
+        w, s, e, n = min(w, x), min(s, y), max(e, x), max(n, y)
+    end
+    return w, s, e, n
+end
+_bounds(g::Union{AbstractDict,AbstractVector}) = _bounds(f -> _positions(f, g))
+
+# Two opposite corners as the feature a projection is fitted to.
+_corners(sw, ne) = _feature(_geometry("MultiPoint", [sw, ne]))
 
 _merc_y(lat) = log(tan(π / 4 + deg2rad(lat) / 2))
 _merc_lat(y) = rad2deg(2 * atan(exp(y)) - π / 2)
@@ -590,18 +600,12 @@ GeoJSON MultiPoint Feature of its two corners. A projection fitted to it,
 map with its surroundings at the edges; `choropleth` frames itself (`frame`).
 """
 function frame_box(geo; margin = 0.12)
-    x0, x1, y0, y1 = Inf, -Inf, Inf, -Inf
-    _positions(geo) do lon, lat
-        x, y = deg2rad(lon), _merc_y(lat)
-        x0, x1, y0, y1 = min(x0, x), max(x1, x), min(y0, y), max(y1, y)
-    end
+    x0, y0, x1, y1 = _bounds(f -> _positions((lon, lat) -> f(deg2rad(lon), _merc_y(lat)), geo))
     isfinite(x0) || throw(ArgumentError("frame_box: the geometry has no coordinates"))
     (x1 > x0 || y1 > y0) || throw(ArgumentError("frame_box: the geometry is a single point, which a map cannot be fitted to"))
     m = margin * max(x1 - x0, y1 - y0)
     corner(x, y) = [rad2deg(x), _merc_lat(y)]
-    return Dict{String,Any}("type" => "Feature", "properties" => Dict{String,Any}(),
-        "geometry" => Dict{String,Any}("type" => "MultiPoint",
-                                       "coordinates" => [corner(x0 - m, y0 - m), corner(x1 + m, y1 + m)]))
+    return _corners(corner(x0 - m, y0 - m), corner(x1 + m, y1 + m))
 end
 
 """
@@ -654,10 +658,7 @@ end
 # Whether a GeoJSON geometry meets one of the (lon0, lat0, lon1, lat1) areas:
 # its bounding box first, then its shape (GeometryOps).
 function _meets(geom, areas)
-    a0, b0, a1, b1 = Inf, Inf, -Inf, -Inf
-    _positions(geom) do x, y
-        a0, b0, a1, b1 = min(a0, x), min(b0, y), max(a1, x), max(b1, y)
-    end
+    a0, b0, a1, b1 = _bounds(geom)
     near = [r for r in areas if a0 <= r[3] && a1 >= r[1] && b0 <= r[4] && b1 >= r[2]]
     isempty(near) && return false
     shape = _gi_geometry(Val(Symbol(geom["type"])), geom)
@@ -828,10 +829,7 @@ end
 
 # A cell's (west, south, east, north), refusing a shape that is not a box.
 function _cell_box(g, id, tolerance)
-    w, s, e, n = Inf, Inf, -Inf, -Inf
-    _positions(g) do x, y
-        w, s, e, n = min(w, x), min(s, y), max(e, x), max(n, y)
-    end
+    w, s, e, n = _bounds(g)
     (e > w && n > s) || throw(ArgumentError("cell_box_table: cell $(repr(id)) has no area, so it is no box"))
     dx, dy = tolerance * (e - w), tolerance * (n - s)
     _positions(g) do x, y
@@ -884,8 +882,7 @@ function _cell_bounds(c, rows, key, what)
         w, s, e, n = min(w, bw), min(s, bs), max(e, be), max(n, bn)
     end
     isfinite(w) || throw(ArgumentError("choropleth: `frame = :auto` frames the map on $what, but none of them has a box"))
-    return Dict{String,Any}("type" => "Feature", "properties" => Dict{String,Any}(),
-        "geometry" => Dict{String,Any}("type" => "MultiPoint", "coordinates" => [[w, s], [e, n]]))
+    return _corners([w, s], [e, n])
 end
 _edges(t) = (Tables.getcolumn(t, :west), Tables.getcolumn(t, :south), Tables.getcolumn(t, :east), Tables.getcolumn(t, :north))
 
@@ -937,8 +934,8 @@ _outline_stroke(::Val{:ink}) = (; filled = false, color = :ink)
 _outline_stroke(::Val{c}) where {c} = (; stroke = string(c))
 _outline_layer(o::NamedTuple, proj; color, width, clip) = _outlined(_keyed_shapes(o, proj), color, width, clip)
 function _outline_layer(outline, proj; color, width, clip)
-    feats = Any[Dict{String,Any}("type" => "Feature", "properties" => Dict{String,Any}("outline" => string(i)),
-                                 "geometry" => f["geometry"]) for (i, f) in enumerate(_features(outline))]
+    feats = Any[_feature(f["geometry"], Dict{String,Any}("outline" => string(i)))
+                for (i, f) in enumerate(_features(outline))]
     return _outlined(AoV.data((; outline = [string(i) for i in eachindex(feats)])) * AoV.mapping(:outline) *
                      AoV.geoshape(feats; projection = proj), color, width, clip)
 end
@@ -959,9 +956,10 @@ function _ring_moments(ring)
     return A, mx / 6 + A * x0, my / 6 + A * y0
 end
 
-function _mean_position(g)
+# The mean of the positions `each(f, g)` passes to `f`, NaN when there are none.
+function _mean_position(each, g)
     sx = sy = 0.0; n = 0
-    _coords(g) do x, y
+    each(g) do x, y
         sx += x; sy += y; n += 1
     end
     return (sx / n, sy / n)
@@ -976,7 +974,7 @@ function _polygon_centroid(rings)
         s = (k == 1 ? 1 : -1) * sign(a)
         area += s * a; mx += s * x; my += s * y
     end
-    return area > 0 ? ((mx / area, my / area), area) : (_mean_position(rings), 0.0)
+    return area > 0 ? ((mx / area, my / area), area) : (_mean_position(_coords, rings), 0.0)
 end
 
 # Where a region's name goes: the centroid of its largest polygon.
@@ -988,13 +986,7 @@ function _label_point(::Val{:MultiPolygon}, g)
     cs = [_polygon_centroid(p) for p in g["coordinates"]]
     return first(cs[argmax(last.(cs))])
 end
-function _label_point(::Val, g)
-    sx = sy = 0.0; n = 0
-    _positions(g) do x, y
-        sx += x; sy += y; n += 1
-    end
-    return (sx / n, sy / n)
-end
+_label_point(::Val, g) = _mean_position(_positions, g)
 
 # Each region's (lon, lat) label position, NaN where there is none: the
 # centroid of its largest polygon in parsed geometry, or the app's columns.
