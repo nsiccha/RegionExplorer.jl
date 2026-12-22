@@ -10,6 +10,14 @@
     @test de_number(1e-5; digits = 6) == "0,000010"
     @test de_number(-0.04; digits = 1) == "0,0"
     @test de_number(missing) == "–"
+    # A half rounds away from zero, as HTMXObjects writes the same number in a table.
+    @test de_int(2.5) == "3" && de_int(-2.5) == "−3" && de_int(12.5) == "13"
+    @test de_number(0.25; digits = 1) == "0,3" && de_number(25; digits = -1) == "30"
+    @test de_percent(0.125) == "13 %"
+    @test de_compact(76_500) == "77\u00a0Tsd."
+    for x in (0.5, 1.5, 2.5, -2.5, 12.5, 0.125, 0.25, 1.45, 2.675, 1234.5, -0.04), digits in 0:3
+        @test de_number(x; digits) == format_number(x; texts = table_texts(:de), digits)
+    end
     @test de_number(nothing) == "–"
     @test de_int(1859) == "1.859"
     @test de_percent(0.5476; digits = 1) == "54,8 %"

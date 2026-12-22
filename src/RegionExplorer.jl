@@ -59,9 +59,7 @@ function _lang(lang::Symbol)
 end
 _lang(lang::AbstractString) = lowercase(first(split(lang, '-'))) == "de" ? :de : :en
 
-# `{name}` in a text, filled in.
-_fill(text, subs...) = replace(text, ("{" * string(k) * "}" => string(v) for (k, v) in subs)...)
-
+# RegionExplorer's own words; HTMXObjects' `fill_text` fills their `{name}`s.
 const _TEXTS = (
     de = (; display = "Anzeige:", modes = ("Nur Karte", "Karte und Ansicht", "Nur Ansicht"),
           divider = "Breite von Karte und Ansicht", divider_value = "Karte {pct} %",
@@ -95,8 +93,12 @@ function _group_thousands(digits::AbstractString)
     return join(parts, ".")
 end
 
+_round_half_away(x, digits) = round(x, RoundNearestTiesAway; digits)
+
 """
 German decimal: comma separator, thousands grouped with '.', true minus sign.
+A half rounds away from zero (`12.5` is `13` without decimals), as in
+HTMXObjects' number cells and group rows, so one page writes one number.
 Uses Float64 rounding and an Int128 scaled count. More than 38 decimal places
 throws OverflowError; a scaled count outside Int128 throws InexactError.
 """
@@ -109,7 +111,7 @@ function de_number(x; digits = 1)
     # powers wrap from 10^19; checked Int128 scaling also refuses overflow
     # beyond 10^38 instead of silently printing an unrelated number.
     scale = foldl(Base.Checked.checked_mul, Iterators.repeated(Int128(10), d); init = Int128(1))
-    n = round(Int128, abs(round(Float64(x); digits)) * scale)
+    n = round(Int128, abs(_round_half_away(Float64(x), digits)) * scale)
     ip, fp = divrem(n, scale)
     minus = x < 0 && n > 0 ? "−" : ""     # no "−0" for a small negative value
     return minus * _group_thousands(string(ip)) * (d > 0 ? "," * lpad(string(fp), d, '0') : "")
@@ -161,18 +163,23 @@ function _compact_scale(a, sd, sigdigits, from)
     sigdigits >= 1 || throw(ArgumentError("sigdigits must be at least 1, got $sigdigits"))
     e, name = _compact_unit(a, from)
     d = _compact_digits(a, e, sd, sigdigits)
-    r = round(a / 10.0^e; digits = d) * 10.0^e
+    r = _round_half_away(a / 10.0^e, d) * 10.0^e
     e2, name2 = _compact_unit(r, from)
     return e2 == e ? (e, name, d) : (e2, name2, _compact_digits(r, e2, sd, sigdigits))
 end
 
 _compact_text(x, e, d) = de_number(Float64(x) / 10.0^e; digits = d)
-_with_unit(s, unit) = isempty(unit) ? s : _fill(unit, :number => s)
+_with_unit(number, unit) = isempty(unit) ? number : fill_text(unit; number)
 
-# Two bounds as a range. A dash between a minus sign and a number reads as one
-# more minus ("−61–−25 Tsd."), so a range with a negative bound says "bis", as
-# HTMXObjects' `format_interval` does with German texts.
-_range_text(l, u) = l * (startswith(l, "−") || startswith(u, "−") ? " bis " : "–") * u
+# Two bounds in the unit 10^e as a range, the unit once. A dash between a minus
+# sign and a number reads as one more minus ("−61–−25 Tsd."), so a range with a
+# negative bound takes the table texts' `range_signed` ("bis").
+function _range_text(lo, hi, e, unit, d)
+    lower, upper = _compact_text(lo, e, d), _compact_text(hi, e, d)
+    (; minus, range, range_signed) = _DE_TABLE_TEXTS
+    signed = startswith(lower, minus) || startswith(upper, minus)
+    return _with_unit(fill_text(signed ? range_signed : range; lower, upper), unit)
+end
 
 """
     de_compact(x; sd = nothing, sigdigits = 2, from = 10_000)
@@ -227,7 +234,7 @@ function de_compact_interval(lo, hi; sd = nothing, sigdigits = 2, from = _DE_TAB
     (missingish(lo) || missingish(hi)) && return "–"
     lo == hi && return de_int(lo)
     e, name, d = _interval_scale(max(abs(Float64(lo)), abs(Float64(hi))), lo, hi, sd, sigdigits, from)
-    return _with_unit(_range_text(_compact_text(lo, e, d), _compact_text(hi, e, d)), name)
+    return _range_text(lo, hi, e, name, d)
 end
 
 # The texts of an estimate and of its interval, "1,40 Mio." and
@@ -239,8 +246,7 @@ function _compact_estimate_parts(est, lo, hi, sd, sigdigits, from)
     lo == hi && return de_int(est), nothing
     a = max(abs(Float64(est)), abs(Float64(lo)), abs(Float64(hi)))
     e, name, d = _interval_scale(a, lo, hi, sd, sigdigits, from)
-    return _with_unit(_compact_text(est, e, d), name),
-           "(" * _with_unit(_range_text(_compact_text(lo, e, d), _compact_text(hi, e, d)), name) * ")"
+    return _with_unit(_compact_text(est, e, d), name), "(" * _range_text(lo, hi, e, name, d) * ")"
 end
 
 """
@@ -491,16 +497,13 @@ function merge_features_by_key(features, key; dissolve = false)
             append!(coords_by_key[k], coords)
         end
     end
-    merged = Any[]
-    for k in order
-        push!(merged, Dict{String,Any}(
-            "type" => "Feature", "properties" => props_by_key[k],
-            "geometry" => Dict{String,Any}("type" => "MultiPolygon",
-                                           "coordinates" => dissolve ? _dissolve(coords_by_key[k]) :
-                                                                       coords_by_key[k])))
-    end
-    return merged
+    return Any[_feature(_geometry("MultiPolygon", dissolve ? _dissolve(coords_by_key[k]) : coords_by_key[k]),
+                        props_by_key[k]) for k in order]
 end
+
+_geometry(type, coordinates) = Dict{String,Any}("type" => type, "coordinates" => coordinates)
+_feature(geometry, properties = Dict{String,Any}()) =
+    Dict{String,Any}("type" => "Feature", "properties" => properties, "geometry" => geometry)
 
 # The union of GeoJSON polygon coordinates, as GeoJSON MultiPolygon coordinates.
 # GeometryOps has no union of many polygons, so pairs are merged level by level;
@@ -529,8 +532,7 @@ end
 function _geojson_ring(ring, outer)
     pts = Any[Any[Float64(GI.x(q)), Float64(GI.y(q))] for q in GI.getpoint(ring)]
     pts = _closed(pts)
-    twice_area = sum(pts[i][1] * pts[i+1][2] - pts[i+1][1] * pts[i][2] for i in 1:length(pts)-1)
-    return (twice_area > 0) == outer ? pts : reverse(pts)
+    return (first(_ring_moments(pts)) > 0) == outer ? pts : reverse(pts)
 end
 
 """
@@ -563,7 +565,7 @@ _features(g::AbstractVector) = g
 _features(g::AbstractDict) = _features(Val(Symbol(get(g, "type", "FeatureCollection"))), g)
 _features(::Val{:FeatureCollection}, g) = g["features"]
 _features(::Val{:Feature}, g) = Any[g]
-_features(::Val, g) = Any[Dict{String,Any}("type" => "Feature", "properties" => Dict{String,Any}(), "geometry" => g)]
+_features(::Val, g) = Any[_feature(g)]
 
 # Every (lon, lat) position of a GeoJSON object, passed to `f`.
 _positions(f, g::AbstractVector) = foreach(x -> _positions(f, x), g)
@@ -573,6 +575,20 @@ _positions(f, ::Val{:Feature}, g) = g["geometry"] === nothing ? nothing : _posit
 _positions(f, ::Val{:GeometryCollection}, g) = _positions(f, g["geometries"])
 _positions(f, ::Val, g) = _coords(f, g["coordinates"])
 _coords(f, c) = isempty(c) ? nothing : first(c) isa Real ? f(Float64(c[1]), Float64(c[2])) : foreach(x -> _coords(f, x), c)
+
+# The (west, south, east, north) of the positions `each(f)` passes to `f`,
+# infinite when there are none.
+function _bounds(each)
+    w, s, e, n = Inf, Inf, -Inf, -Inf
+    each() do x, y
+        w, s, e, n = min(w, x), min(s, y), max(e, x), max(n, y)
+    end
+    return w, s, e, n
+end
+_bounds(g::Union{AbstractDict,AbstractVector}) = _bounds(f -> _positions(f, g))
+
+# Two opposite corners as the feature a projection is fitted to.
+_corners(sw, ne) = _feature(_geometry("MultiPoint", [sw, ne]))
 
 _merc_y(lat) = log(tan(π / 4 + deg2rad(lat) / 2))
 _merc_lat(y) = rad2deg(2 * atan(exp(y)) - π / 2)
@@ -588,18 +604,12 @@ GeoJSON MultiPoint Feature of its two corners. A projection fitted to it,
 map with its surroundings at the edges; `choropleth` frames itself (`frame`).
 """
 function frame_box(geo; margin = 0.12)
-    x0, x1, y0, y1 = Inf, -Inf, Inf, -Inf
-    _positions(geo) do lon, lat
-        x, y = deg2rad(lon), _merc_y(lat)
-        x0, x1, y0, y1 = min(x0, x), max(x1, x), min(y0, y), max(y1, y)
-    end
+    x0, y0, x1, y1 = _bounds(f -> _positions((lon, lat) -> f(deg2rad(lon), _merc_y(lat)), geo))
     isfinite(x0) || throw(ArgumentError("frame_box: the geometry has no coordinates"))
     (x1 > x0 || y1 > y0) || throw(ArgumentError("frame_box: the geometry is a single point, which a map cannot be fitted to"))
     m = margin * max(x1 - x0, y1 - y0)
     corner(x, y) = [rad2deg(x), _merc_lat(y)]
-    return Dict{String,Any}("type" => "Feature", "properties" => Dict{String,Any}(),
-        "geometry" => Dict{String,Any}("type" => "MultiPoint",
-                                       "coordinates" => [corner(x0 - m, y0 - m), corner(x1 + m, y1 + m)]))
+    return _corners(corner(x0 - m, y0 - m), corner(x1 + m, y1 + m))
 end
 
 """
@@ -652,10 +662,7 @@ end
 # Whether a GeoJSON geometry meets one of the (lon0, lat0, lon1, lat1) areas:
 # its bounding box first, then its shape (GeometryOps).
 function _meets(geom, areas)
-    a0, b0, a1, b1 = Inf, Inf, -Inf, -Inf
-    _positions(geom) do x, y
-        a0, b0, a1, b1 = min(a0, x), min(b0, y), max(a1, x), max(b1, y)
-    end
+    a0, b0, a1, b1 = _bounds(geom)
     near = [r for r in areas if a0 <= r[3] && a1 >= r[1] && b0 <= r[4] && b1 >= r[2]]
     isempty(near) && return false
     shape = _gi_geometry(Val(Symbol(geom["type"])), geom)
@@ -826,10 +833,7 @@ end
 
 # A cell's (west, south, east, north), refusing a shape that is not a box.
 function _cell_box(g, id, tolerance)
-    w, s, e, n = Inf, Inf, -Inf, -Inf
-    _positions(g) do x, y
-        w, s, e, n = min(w, x), min(s, y), max(e, x), max(n, y)
-    end
+    w, s, e, n = _bounds(g)
     (e > w && n > s) || throw(ArgumentError("cell_box_table: cell $(repr(id)) has no area, so it is no box"))
     dx, dy = tolerance * (e - w), tolerance * (n - s)
     _positions(g) do x, y
@@ -882,8 +886,7 @@ function _cell_bounds(c, rows, key, what)
         w, s, e, n = min(w, bw), min(s, bs), max(e, be), max(n, bn)
     end
     isfinite(w) || throw(ArgumentError("choropleth: `frame = :auto` frames the map on $what, but none of them has a box"))
-    return Dict{String,Any}("type" => "Feature", "properties" => Dict{String,Any}(),
-        "geometry" => Dict{String,Any}("type" => "MultiPoint", "coordinates" => [[w, s], [e, n]]))
+    return _corners([w, s], [e, n])
 end
 _edges(t) = (Tables.getcolumn(t, :west), Tables.getcolumn(t, :south), Tables.getcolumn(t, :east), Tables.getcolumn(t, :north))
 
@@ -935,8 +938,8 @@ _outline_stroke(::Val{:ink}) = (; filled = false, color = :ink)
 _outline_stroke(::Val{c}) where {c} = (; stroke = string(c))
 _outline_layer(o::NamedTuple, proj; color, width, clip) = _outlined(_keyed_shapes(o, proj), color, width, clip)
 function _outline_layer(outline, proj; color, width, clip)
-    feats = Any[Dict{String,Any}("type" => "Feature", "properties" => Dict{String,Any}("outline" => string(i)),
-                                 "geometry" => f["geometry"]) for (i, f) in enumerate(_features(outline))]
+    feats = Any[_feature(f["geometry"], Dict{String,Any}("outline" => string(i)))
+                for (i, f) in enumerate(_features(outline))]
     return _outlined(AoV.data((; outline = [string(i) for i in eachindex(feats)])) * AoV.mapping(:outline) *
                      AoV.geoshape(feats; projection = proj), color, width, clip)
 end
@@ -957,9 +960,10 @@ function _ring_moments(ring)
     return A, mx / 6 + A * x0, my / 6 + A * y0
 end
 
-function _mean_position(g)
+# The mean of the positions `each(f, g)` passes to `f`, NaN when there are none.
+function _mean_position(each, g)
     sx = sy = 0.0; n = 0
-    _coords(g) do x, y
+    each(g) do x, y
         sx += x; sy += y; n += 1
     end
     return (sx / n, sy / n)
@@ -974,7 +978,7 @@ function _polygon_centroid(rings)
         s = (k == 1 ? 1 : -1) * sign(a)
         area += s * a; mx += s * x; my += s * y
     end
-    return area > 0 ? ((mx / area, my / area), area) : (_mean_position(rings), 0.0)
+    return area > 0 ? ((mx / area, my / area), area) : (_mean_position(_coords, rings), 0.0)
 end
 
 # Where a region's name goes: the centroid of its largest polygon.
@@ -986,13 +990,7 @@ function _label_point(::Val{:MultiPolygon}, g)
     cs = [_polygon_centroid(p) for p in g["coordinates"]]
     return first(cs[argmax(last.(cs))])
 end
-function _label_point(::Val, g)
-    sx = sy = 0.0; n = 0
-    _positions(g) do x, y
-        sx += x; sy += y; n += 1
-    end
-    return (sx / n, sy / n)
-end
+_label_point(::Val, g) = _mean_position(_positions, g)
 
 # Each region's (lon, lat) label position, NaN where there is none: the
 # centroid of its largest polygon in parsed geometry, or the app's columns.
@@ -1463,15 +1461,15 @@ function funnel(values; exposure, rate, label, xlabel, ylabel, estimate = nothin
     # The limit curves on a geometric grid, so they stay smooth where they bend
     # most (the small units), and the pooled rate as a line along them.
     grid = exp.(range(log(0.9 * minimum(x)), log(1.05 * maximum(x)); length = 100))
-    line_tip = AoV.config(encoding = Dict("tooltip" => Any[
-        Dict("field" => "funnel_line", "title" => words.funnel_line),
-        Dict("field" => "funnel_x", "title" => xlabel, "format" => ",~f"),
-        Dict("field" => "funnel_y", "title" => ylabel, "format" => fmt)]))
-    layers = nothing
-    add(l) = (layers = layers === nothing ? l : layers + l)
+    tip(field, title, format...) = Dict("field" => field, "title" => title, ("format" => f for f in format)...)
+    tips(entries...) = AoV.config(encoding = Dict("tooltip" => Any[entries...]))
+    exposure_tip = tip("funnel_x", xlabel, ",~f")
+    line_tip = tips(tip("funnel_line", words.funnel_line), exposure_tip, tip("funnel_y", ylabel, fmt))
+    layers = Any[]
+    add(l) = push!(layers, l)
     for (k, level) in enumerate(sort(collect(limits); rev = true))
         bounds = [funnel_limits(p, g * periods; level, model) for g in grid]
-        lower, upper = (_fill(t, :level => _level_text(level, lang)) for t in words.funnel_limits)
+        lower, upper = (fill_text(t; level = _level_text(level, lang)) for t in words.funnel_limits)
         table = (; funnel_x = vcat(grid, grid), funnel_y = per .* vcat(first.(bounds), last.(bounds)),
                    funnel_line = vcat(fill(lower, length(grid)), fill(upper, length(grid))))
         dash = _FUNNEL_DASHES[mod1(length(limits) - k + 1, length(_FUNNEL_DASHES))]
@@ -1481,19 +1479,15 @@ function funnel(values; exposure, rate, label, xlabel, ylabel, estimate = nothin
     mean_line = (; funnel_x = [first(grid), last(grid)], funnel_y = fill(per * p, 2), funnel_line = fill(words.funnel_pooled, 2))
     add(AoV.data(mean_line) * AoV.mapping(X, Y) * AoV.visual(AoV.Makie.Lines; color = _FUNNEL_GREY) * line_tip)
 
-    point_tip = AoV.config(encoding = Dict("tooltip" => Any[
-        Dict("field" => string(label_col), "title" => label_title),
-        Dict("field" => "funnel_x", "title" => xlabel, "format" => ",~f"),
-        Dict("field" => "funnel_observed", "title" => series[1], "format" => fmt),
-        (estimated === nothing ? () : (Dict("field" => "funnel_estimate", "title" => series[2], "format" => fmt),))...,
-        tooltip...]))
+    point_tip = tips(tip(string(label_col), label_title), exposure_tip, tip("funnel_observed", series[1], fmt),
+                     (estimated === nothing ? () : (tip("funnel_estimate", series[2], fmt),))..., tooltip...)
     points(y, name, rows = eachindex(x)) = merge(map(c -> c[rows], base),
         (; funnel_x = x[rows], funnel_y = identity.(y[rows]), funnel_series = fill(name, length(rows)), funnel_observed = observed[rows],
            (estimated === nothing ? (;) : (; funnel_estimate = identity.(estimated[rows])))...))
     if estimated === nothing
         add(AoV.data(points(observed, series[1])) * AoV.mapping(X, Y) *
             AoV.visual(AoV.Makie.Scatter; color = last(_FUNNEL_COLORS), markersize = 8) * point_tip)
-        return layers * AoV.config(; height) * POINTER * _chart_locale(lang)
+        return foldl(+, layers) * AoV.config(; height) * POINTER * _chart_locale(lang)
     end
     has = findall(!ismissing, estimated)
     shown = Float64.(estimated[has])
@@ -1506,7 +1500,7 @@ function funnel(values; exposure, rate, label, xlabel, ylabel, estimate = nothin
         AoV.visual(AoV.Makie.Scatter; filled = false, markersize = 8) * point_tip)
     add(AoV.data(points(estimated, series[2], has)) * AoV.mapping(X, Y; color) *
         AoV.visual(AoV.Makie.Scatter; markersize = 8) * point_tip)
-    return layers * AoV.config(; height, config = Dict("legend" => Dict("orient" => "top")),
+    return foldl(+, layers) * AoV.config(; height, config = Dict("legend" => Dict("orient" => "top")),
                                scales = AoV.scales(Color = (; categories = collect(series), palette = collect(_FUNNEL_COLORS)))) *
            POINTER * _chart_locale(lang)
 end
@@ -1580,8 +1574,8 @@ function _zoom_link(e, target)
     e.page === nothing || (attrs = merge(attrs, (; hx_push_url = e.page)))
     get(e, :current, false) && (attrs = merge(attrs, (; aria_current = "true")))
     if get(e, :table, nothing) !== nothing
-        attrs = merge(attrs, (; data_region_action = "{\"table\":" * _js_string(e.table) *
-            ",\"q\":" * _js_string(something(get(e, :q, nothing), "")) * "}"))
+        action = (; table = string(e.table), q = string(something(get(e, :q, nothing), "")))
+        attrs = merge(attrs, (; data_region_action = _js_literal(action)))
     end
     return h.a(e.text; attrs...)
 end
@@ -1597,10 +1591,10 @@ breadcrumb(entries; target) = h.nav(aria_label = "breadcrumb", class = "region-e
     h.ul((h.li(i == length(entries) ? h.strong(e.text) : _zoom_link(e, target))
           for (i, e) in enumerate(entries))...))
 
-# JSON strings for action attributes and script literals. JSON owns control
+# JSON for action attributes and script literals. JSON owns control
 # character escaping; escaping '<' also keeps a route id from closing an HTML
 # script element. The two Unicode separators stay safe in JavaScript strings.
-_js_string(s) = replace(AoV.JSON.json(string(s)), '<' => "\\u003c", '\u2028' => "\\u2028", '\u2029' => "\\u2029")
+_js_literal(x) = replace(AoV.JSON.json(x), '<' => "\\u003c", '\u2028' => "\\u2028", '\u2029' => "\\u2029")
 
 # --- Chart clicks: update the table in place --------------------------------------
 
@@ -1646,7 +1640,7 @@ opens its page (Ctrl/Cmd-click). The script may sit in the page body: running
 it again (Back restores the body) updates the routes without adding listeners.
 """
 function chart_click_script(routes::AbstractDict)
-    entries = join(["  routes[" * _js_string(k) * "] = " * v * ";" for (k, v) in routes], "\n")
+    entries = join(["  routes[" * _js_literal(string(k)) * "] = " * v * ";" for (k, v) in routes], "\n")
     return """
 (function(){
   var installed = window.regionExplorerRoutes;
@@ -1717,9 +1711,8 @@ struct Column
 end
 
 function Column(label; cell, value = nothing, help = nothing, summary = nothing, sort_keys = ())
-    # HTMXObjects checks the keys (at least two named orders); only a column that has
-    # them needs an HTMXObjects with `sort_keys`.
-    keys = isempty(sort_keys) ? Pair{String,Any}[] : HTMXObjects.ColumnSpec(label; sort_keys).sort_keys
+    # HTMXObjects checks the keys (at least two named orders).
+    keys = ColumnSpec(label; sort_keys).sort_keys
     any(k -> last(k) === nothing, keys) && throw(ArgumentError(string("Column(", repr(label),
         "): explorer_table computes each cell's sort values, so every sort key needs its function, ",
         "`name => row -> value` or `interval_sort_keys(est, lo, hi; texts)`")))
@@ -1728,9 +1721,7 @@ function Column(label; cell, value = nothing, help = nothing, summary = nothing,
     return Column(label, cell, value, help, summary, keys)
 end
 
-_header(c::Column) = c.help === nothing && isempty(c.sort_keys) ? c.label :
-    isempty(c.sort_keys) ? HTMXObjects.ColumnSpec(c.label; help = c.help) :
-    HTMXObjects.ColumnSpec(c.label; help = c.help, sort_keys = c.sort_keys)
+_header(c::Column) = ColumnSpec(c.label; help = c.help, sort_keys = c.sort_keys)
 
 function _cell(c::Column, r)
     content = c.cell(r)
@@ -1834,7 +1825,7 @@ function region_body(map, view; nav = (), view_id = "region-explorer-view", lang
             h.div(class = "region-explorer-divider", role = "separator", aria_orientation = "vertical",
                   aria_label = words.divider, tabindex = "0",
                   aria_valuenow = string(_SPLIT_START), aria_valuemin = string(_SPLIT_MIN),
-                  aria_valuemax = string(_SPLIT_MAX), aria_valuetext = _fill(words.divider_value, :pct => _SPLIT_START)),
+                  aria_valuemax = string(_SPLIT_MAX), aria_valuetext = fill_text(words.divider_value; pct = _SPLIT_START)),
             h.div(id = view_id, class = "region-explorer-view")(view)))
 end
 
@@ -2100,7 +2091,7 @@ the library versions, …) goes to `pico_page`.
 """
 function explorer_page(content; title, head_title = title, nav = Pair[], base = "",
                        assets = "assets/vendor", vega = (;),
-                       lang = something(HTMXObjects.page_lang(), "de"),
+                       lang = _page_lang(),
                        error_texts = HTMXObjects.error_texts(_lang(lang)), extra_head = Any[], kw...)
     own = Any[explorer_assets()...]
     vega === nothing || append!(own, AoV.vega_head(; vega...))

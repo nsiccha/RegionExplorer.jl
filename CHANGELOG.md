@@ -11,6 +11,15 @@ floor, for example `[compat] RegionExplorer = "0.1.1"`, so an environment that
 pins an older RegionExplorer commit is refused when it resolves instead of
 failing at run time.
 
+## 0.1.34
+
+- `de_number`, `de_int`, `de_percent`, `de_signed_percent` and the compact
+  formats round a half away from zero, as HTMXObjects' number cells and group
+  rows do: `de_percent(0.125)` is `13 %`, before `12 %`, and `de_int(2.5)` is
+  `3`, before `2`. Only values exactly halfway between two printed numbers
+  change, among them the percentages the risk texts write.
+- Requires HTMXObjects 0.1.312.
+
 ## 0.1.33
 
 - `numcell` and numeric `explorer_table` columns now use HTMXObjects 0.1.310

@@ -7,16 +7,19 @@ include("action_fixtures.jl")
 
 @testset "Action strings round-trip" begin
     for s in action_queries()
-        encoded = RegionExplorer._js_string(s)
+        encoded = RegionExplorer._js_literal(s)
         @test AlgebraOfVega.JSON.parse(encoded) == s
         @test !any(c -> c < ' ' || c in ('<', '\u2028', '\u2029'), encoded)
     end
-    @test RegionExplorer._js_string(:karte) == "\"karte\""
-    @test RegionExplorer._js_string(12) == "\"12\""
 
     for q in action_queries()
         @test AlgebraOfVega.JSON.parse(link_action(q; table = "#t")) == Dict("table" => "#t", "q" => q)
     end
+    # An id or a query that is no string arrives as one, as the script compares strings.
+    @test AlgebraOfVega.JSON.parse(link_action(12; table = :karte)) == Dict("table" => "karte", "q" => "12")
+    @test AlgebraOfVega.JSON.parse(link_action(nothing; table = "#t")) == Dict("table" => "#t", "q" => "")
+    @test occursin("routes[\"karte\"] = f;", chart_click_script(Dict(:karte => "f")))
+    @test occursin("routes[\"12\"] = f;", chart_click_script(Dict(12 => "f")))
 end
 
 @testset "Chart clicks and zoom links" begin
