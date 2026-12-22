@@ -93,8 +93,12 @@ function _group_thousands(digits::AbstractString)
     return join(parts, ".")
 end
 
+_round_half_away(x, digits) = round(x, RoundNearestTiesAway; digits)
+
 """
 German decimal: comma separator, thousands grouped with '.', true minus sign.
+A half rounds away from zero (`12.5` is `13` without decimals), as in
+HTMXObjects' number cells and group rows, so one page writes one number.
 Uses Float64 rounding and an Int128 scaled count. More than 38 decimal places
 throws OverflowError; a scaled count outside Int128 throws InexactError.
 """
@@ -107,7 +111,7 @@ function de_number(x; digits = 1)
     # powers wrap from 10^19; checked Int128 scaling also refuses overflow
     # beyond 10^38 instead of silently printing an unrelated number.
     scale = foldl(Base.Checked.checked_mul, Iterators.repeated(Int128(10), d); init = Int128(1))
-    n = round(Int128, abs(round(Float64(x); digits)) * scale)
+    n = round(Int128, abs(_round_half_away(Float64(x), digits)) * scale)
     ip, fp = divrem(n, scale)
     minus = x < 0 && n > 0 ? "−" : ""     # no "−0" for a small negative value
     return minus * _group_thousands(string(ip)) * (d > 0 ? "," * lpad(string(fp), d, '0') : "")
@@ -159,7 +163,7 @@ function _compact_scale(a, sd, sigdigits, from)
     sigdigits >= 1 || throw(ArgumentError("sigdigits must be at least 1, got $sigdigits"))
     e, name = _compact_unit(a, from)
     d = _compact_digits(a, e, sd, sigdigits)
-    r = round(a / 10.0^e; digits = d) * 10.0^e
+    r = _round_half_away(a / 10.0^e, d) * 10.0^e
     e2, name2 = _compact_unit(r, from)
     return e2 == e ? (e, name, d) : (e2, name2, _compact_digits(r, e2, sd, sigdigits))
 end
