@@ -4,7 +4,7 @@
     code = """
     using RegionExplorer
     message(f) = try f(); "no error" catch err; err isa ArgumentError || rethrow(); err.msg end
-    square(id, x) = Dict("properties" => Dict("AGS" => id), "geometry" => Dict("type" => "Polygon",
+    square(id, x) = Dict("type" => "Feature", "properties" => Dict("AGS" => id), "geometry" => Dict("type" => "Polygon",
         "coordinates" => [[[x, 50.0], [x + 1, 50.0], [x + 1, 51.0], [x, 51.0], [x, 50.0]]]))
     level = Any[square("1", 10.0), square("1", 11.0), square("2", 12.0)]
     dissolved() = merge_features_by_key(level, "AGS"; dissolve = true)
