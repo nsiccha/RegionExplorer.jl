@@ -7,7 +7,7 @@ include("action_fixtures.jl")
 
 @testset "Action strings round-trip" begin
     for s in action_queries()
-        encoded = RegionExplorer._js_literal(s)
+        encoded = match(r"routes\[(.*)\] = f;"s, chart_click_script(Dict(s => "f")))[1]
         @test AlgebraOfVega.JSON.parse(encoded) == s
         @test !any(c -> c < ' ' || c in ('<', '\u2028', '\u2029'), encoded)
     end

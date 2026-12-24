@@ -5,31 +5,14 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const fixture = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
-const listeners = new Map(), searches = [], opened = [], zooms = [];
-const row = (name, expanded = false, button = true) => {
-  const self = {getAttribute: () => String(expanded), click: () => opened.push(name)};
-  return {...self, querySelector: () => button ? self : null};
-};
-// A row of `explorer_table`; its button opens and closes it as HTMXObjects' does.
-const tableRow = ({row, button}) => {
-  const state = {...button};
-  const control = {
-    getAttribute: name => state[name] ?? null,
-    click: () => { state['aria-expanded'] = String(state['aria-expanded'] !== 'true'); }
-  };
-  return {
-    getAttribute: name => row[name] ?? null,
-    querySelector: selector => /^(button)?\[(data-htmxo-detail-toggle|aria-controls)\]$/.test(selector) ? control : null,
-    isOpen: () => state['aria-expanded'] === 'true'
-  };
-};
-const revealed = [];
-const chosen = new Map([
-  ['tr[data-htmxo-leaf="own"]', row('own')],
-  ['[id="row-legacy"]', row('legacy')],
-  ['tr[data-htmxo-leaf="expanded"]', row('expanded', true)],
-  ['tr[data-htmxo-leaf="plain"]', row('plain', false, false)]
-]);
+const listeners = new Map(), searches = [], revealed = [], zooms = [];
+// Opening a row is HTMXObjects' `htmxoReveal`; this checks which row it is given.
+const row = name => ({name});
+const chosen = new Map([['tr[data-htmxo-leaf="own"]', row('own')]]);
+for (const {key, row: written} of fixture.rows) {
+  const leaf = written['data-htmxo-leaf'];
+  chosen.set(leaf === undefined ? `[id="${written.id}"]` : `tr[data-htmxo-leaf="${leaf}"]`, row(key));
+}
 const other = row('other');
 const document = {
   addEventListener(type, fn) {
@@ -44,9 +27,10 @@ const document = {
   },
   getElementById(id) { return this.querySelector(`[id="${id}"]`); }
 };
+const opening = [];
 const window = {
   htmxoTableSearch: (table, query) => searches.push([table, query]),
-  htmxoMdReveal: target => revealed.push([target, target.isOpen && target.isOpen()])
+  htmxoReveal: (target, options) => { revealed.push(target.name); opening.push({...options}); }
 };
 const context = vm.createContext({window, document, ...window});
 const emit = (type, event) => { for (const fn of listeners.get(type) || []) fn(event); };
@@ -66,26 +50,14 @@ for (const [i, action] of fixture.actions.entries()) {
   emit('click', {target: {closest: () => el}, defaultPrevented: false});
   assert.equal(searches.length, 0, 'a new-tab navigation does not search the old page');
 }
-for (const key of ['own', 'legacy', 'expanded', 'plain', 'other']) {
-  window.regionExplorerAct({table: '#chosen', open: key});
-}
+const keys = ['own', ...fixture.rows.map(r => r.key)];
+for (const key of [...keys, 'other']) window.regionExplorerAct({table: '#chosen', open: key});
 window.regionExplorerAct({table: '#missing', open: 'other'});
-assert.deepEqual(opened, ['own', 'legacy', 'plain'], 'explicit table confines row expansion');
-window.regionExplorerAct({open: 'other'});
-assert.deepEqual(opened, ['own', 'legacy', 'plain', 'other'], 'unscoped actions still search the page');
-// Another click on the same mark leaves its row open, and a closed group
-// around the row opens before it.
-for (const written of fixture.rows) for (const table of ['#chosen', undefined]) {
-  const opens = tableRow(written), {key} = written, leaf = written.row['data-htmxo-leaf'];
-  chosen.set(leaf === undefined ? `[id="${written.row.id}"]` : `tr[data-htmxo-leaf="${leaf}"]`, opens);
-  assert(!opens.isOpen(), `the row ${key} starts closed`);
-  revealed.length = 0;
-  for (const time of ['first', 'second', 'third']) {
-    window.regionExplorerAct({table, open: key});
-    assert(opens.isOpen(), `the row ${key} is open after the ${time} click (table: ${table})`);
-  }
-  assert.deepEqual(revealed, [[opens, false], [opens, true], [opens, true]], `the group around the row ${key} opens first`);
-}
+assert.deepEqual(revealed.splice(0), keys, 'explicit table confines row expansion');
+for (const key of [...keys, 'other', 'missing']) window.regionExplorerAct({open: key});
+assert.deepEqual(revealed.splice(0), [...keys, 'other'], 'unscoped actions still search the page');
+// A chart click leaves the page where it is and puts the row's link in the address.
+for (const options of opening) assert.deepEqual(options, {scroll: false, address: true});
 window.regionExplorerAct({zoom: 'a'});
 assert.deepEqual(zooms, ['a']);
 vm.runInContext(fixture.update, context);

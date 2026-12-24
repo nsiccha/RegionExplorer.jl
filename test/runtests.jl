@@ -535,7 +535,8 @@ end
     @test occursin("<footer class=\"container\"><small>Datenbasis</small></footer>", page)
     # German framework words (toasts, the loading line).
     @test occursin("Anfrage fehlgeschlagen", page) && occursin("Wird geladen…", page)
-    @test !occursin("Anfrage fehlgeschlagen", html(explorer_page(h.p("x"); title = "T", error_texts = nothing)))
+    # An app's own wording replaces them.
+    @test !occursin("Anfrage fehlgeschlagen", html(explorer_page(h.p("x"); title = "T", error_texts = error_texts(:en))))
     # RegionExplorer's head and AoV's come once, also when the app still lists them,
     # and the app's own head stays.
     @test count(".region-explorer-grid{", page) == count(".region-explorer-grid{", once(explorer_assets()))
