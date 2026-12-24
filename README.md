@@ -27,21 +27,35 @@ sources = [
     Pkg.PackageSpec(url = "https://github.com/nsiccha/AlgebraOfVega.jl", rev = "dev"),
     Pkg.PackageSpec(url = "https://github.com/nsiccha/RegionExplorer.jl", rev = "main"),
 ]
-if VERSION < v"1.11"
-    push!(sources, Pkg.PackageSpec(
-        url = "https://github.com/nsiccha/OpenBLASConsistentFPCSR_jll.jl", rev = "dogfood"))
-end
 Pkg.add(sources)
 using RegionExplorer
 de_number(1234.56; digits = 1) # "1.234,6"
 ```
 
 The named branches are the maintained package lines. PrecompileTools uses the
-maintained fork required by this dependency stack. On Julia 1.10 the OpenBLAS
-wrapper fork supplies compatibility with that Julia version, using upstream's
-binary artifacts. Keep the generated `Project.toml` and `Manifest.toml` with
-your app so its resolved commits are reproducible. RegionExplorer's package
-UUID is `996b4b39-c76f-4245-bb50-b88788535eee`.
+maintained fork required by this dependency stack. Keep the generated
+`Project.toml` and `Manifest.toml` with your app so its resolved commits are
+reproducible. RegionExplorer's package UUID is
+`996b4b39-c76f-4245-bb50-b88788535eee`.
+
+Two functions work on the shapes themselves and need GeometryOps, which
+RegionExplorer does not install or load: `frame_neighbours`, and
+`merge_features_by_key` with `dissolve = true`. An app that calls one of them
+adds it and imports it beside RegionExplorer:
+
+```julia
+geometry = [Pkg.PackageSpec(name = "GeometryOps")]
+if VERSION < v"1.11"
+    push!(geometry, Pkg.PackageSpec(
+        url = "https://github.com/nsiccha/OpenBLASConsistentFPCSR_jll.jl", rev = "dogfood"))
+end
+Pkg.add(geometry)
+import GeometryOps
+```
+
+On Julia 1.10 the OpenBLAS wrapper fork supplies compatibility with that Julia
+version, using upstream's binary artifacts. Without GeometryOps the two calls
+raise an `ArgumentError` that says so; everything else works.
 
 ## Use
 
@@ -258,9 +272,10 @@ in the rows and boundary data. Check files served by URL when building them.
 Borders between parts disappear; an area no part covers stays a hole; islands
 and exclaves stay separate polygons. The union is GeometryOps' exact OverlayNG
 overlay, so the parts need not share their border vertices, and any planar
-coordinates work. It belongs in the data build (all German Länder from the 433
-VG250 Kreise take a few seconds): write the result to the level's GeoJSON file
-rather than dissolving per request.
+coordinates work. The app loads GeometryOps for it (see Installation). It
+belongs in the data build (all German Länder from the 433 VG250 Kreise take a
+few seconds): write the result to the level's GeoJSON file rather than
+dissolving per request.
 
 ### Large numbers in German
 
@@ -333,8 +348,9 @@ it, its static export included, is English. A page that declares nothing, or
 
 ## Tests
 
-After the installation above, clone this repository and develop that checkout
-in the same environment. From the directory that contains `region-dashboard`:
+After the installation above, GeometryOps included, clone this repository and
+develop that checkout in the same environment. From the directory that contains
+`region-dashboard`:
 
 ```sh
 git clone https://github.com/nsiccha/RegionExplorer.jl.git

@@ -11,6 +11,30 @@ floor, for example `[compat] RegionExplorer = "0.1.1"`, so an environment that
 pins an older RegionExplorer commit is refused when it resolves instead of
 failing at run time.
 
+## 0.1.35
+
+- **Breaking:** RegionExplorer no longer loads GeometryOps. An app that calls
+  `frame_neighbours` or `merge_features_by_key(...; dissolve = true)` names
+  GeometryOps in its own `Project.toml` and loads it with `import GeometryOps`
+  beside RegionExplorer; an app that already does changes nothing. Without it
+  both calls raise an `ArgumentError` that names the package. Everything else,
+  `choropleth` and `merge_features_by_key` without `dissolve` included, works
+  without it. An app that calls neither no longer installs GeometryOps and the
+  packages only it needs, and no longer needs a source for
+  OpenBLASConsistentFPCSR_jll on Julia 1.10 on RegionExplorer's account.
+- `de_percent`, `de_signed_percent`, the percentages of the risk texts and a
+  funnel limit's level are no longer one step too low where the share lies
+  halfway between two printed percentages: `de_percent(0.145)` is `15 %`,
+  before `14 %`. They move the share's decimal point as HTMXObjects' percent
+  columns do, where `100 * 0.145` is 14.499999999999998. Of the shares with
+  three decimals from 0 to 1, 0.145, 0.285, 0.565 and 0.575 change. `digits`
+  goes from 0 to 10, and a `Bool` raises an `ArgumentError`.
+- `chart_click_script`'s `open: key` only opens. A second click on the same
+  mark leaves the row open, where it closed the row before, and a closed group
+  around the row opens too, where the row stayed hidden before. In a table
+  without groupings it also finds a row whose key has a space, an umlaut or
+  another special character, such as `Köln 1`; before, nothing happened.
+
 ## 0.1.34
 
 - `de_number`, `de_int`, `de_percent`, `de_signed_percent` and the compact

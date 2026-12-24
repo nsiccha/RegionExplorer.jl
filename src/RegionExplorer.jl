@@ -8,8 +8,6 @@ module RegionExplorer
 
 using HTMXObjects
 import AlgebraOfVega as AoV
-import GeoInterface as GI
-import GeometryOps as GO
 import SpecialFunctions
 import Tables
 
@@ -75,11 +73,9 @@ const _TEXTS = (
           funnel_limits = ("lower {level}% limit", "upper {level}% limit")))
 _texts(lang) = _TEXTS[_lang(lang)]
 
-# English digits for RegionExplorer's own few numbers (a risk's percentage, a
-# funnel limit's level): `de_number`'s with the separators swapped, 1,234.5.
-_en_number(x; digits = 1) = map(c -> c == '.' ? ',' : c == ',' ? '.' : c, de_number(x; digits))
+# A share as a whole percentage in the page's language (a risk's): "15 %", "15%".
 _percent(x, lang) = _lang(lang) === :de ? de_percent(x) :
-    missingish(x) ? "–" : _en_number(100 * Float64(x); digits = 0) * "%"
+    missingish(x) ? "–" : format_number(x; digits = 0, percent = true)
 
 # --- German number formatting ----------------------------------------------
 
@@ -118,7 +114,11 @@ function de_number(x; digits = 1)
 end
 
 de_int(x) = de_number(x; digits = 0)
-de_percent(x; digits = 0) = missingish(x) ? "–" : de_number(100 * Float64(x); digits) * " %"
+# HTMXObjects moves the share's decimal point, so 0.145 is 14.5 and writes 15 %;
+# 100 * 0.145 is 14.499999999999998 and would write 14 %.
+const _DE_PERCENT_TEXTS = table_texts(:de; percent = "{number} %")
+de_percent(x; digits = 0) = missingish(x) ? "–" :
+    format_number(x; texts = _DE_PERCENT_TEXTS, digits, percent = true)
 de_signed_percent(x; digits = 0) = missingish(x) ? "–" :
     (x > 0 ? "+" : "") * de_percent(x; digits)
 
@@ -476,8 +476,11 @@ clockwise (RFC 7946). The union is GeometryOps' exact OverlayNG overlay: the
 parts need not share their border vertices, and the coordinates may be in
 any planar system (longitude/latitude or UTM metres). The union skips
 empty polygons. A group with no polygons left has an empty MultiPolygon.
+It needs GeometryOps: name it in the app's `Project.toml` and `import GeometryOps`;
+without it `dissolve = true` is an `ArgumentError`.
 """
 function merge_features_by_key(features, key; dissolve = false)
+    dissolve && _needs_geometry("merge_features_by_key(...; dissolve = true)")
     props_by_key = Dict{String,Any}()
     coords_by_key = Dict{String,Vector{Any}}()
     order = String[]
@@ -505,35 +508,17 @@ _geometry(type, coordinates) = Dict{String,Any}("type" => type, "coordinates" =>
 _feature(geometry, properties = Dict{String,Any}()) =
     Dict{String,Any}("type" => "Feature", "properties" => properties, "geometry" => geometry)
 
-# The union of GeoJSON polygon coordinates, as GeoJSON MultiPolygon coordinates.
-# GeometryOps has no union of many polygons, so pairs are merged level by level;
-# `target` keeps the areal part where two parts touch along a line, and its
-# default Foster-Hormann clipping fails on shared borders, so OverlayNG is named.
-function _dissolve(polygons)
-    parts = Any[_gi_polygon(p) for p in polygons if !isempty(p)]
-    isempty(parts) && return Any[]
-    while length(parts) > 1
-        parts = Any[i < length(parts) ? GI.MultiPolygon(GO.union(GO.OverlayNG(), parts[i], parts[i+1];
-                                                                 target = GI.PolygonTrait())) : parts[i]
-                    for i in 1:2:length(parts)]
-    end
-    whole = only(parts)
-    polys = GI.geomtrait(whole) isa GI.PolygonTrait ? [whole] : collect(GI.getgeom(whole))
-    return Any[Any[_geojson_ring(r, i == 1) for (i, r) in enumerate(GI.getring(p))] for p in polys]
-end
+# The two operations on shapes, methods of the extension RegionExplorerGeometryOpsExt.
+# Julia loads it once the app has loaded GeometryOps, so an app without a map
+# neither installs nor loads GeometryOps and the packages only it needs.
+function _dissolve end     # the union of GeoJSON polygon coordinates
+function _shape_meets end  # whether a GeoJSON geometry meets one of some boxes
 
-_closed(ring) = first(ring) == last(ring) ? ring : vcat(ring, [first(ring)])
-function _gi_polygon(rings)
-    any(isempty, rings) && throw(ArgumentError("cannot dissolve a polygon with an empty ring"))
-    return GI.Polygon([GI.LinearRing([(Float64(q[1]), Float64(q[2])) for q in _closed(r)]) for r in rings])
-end
-
-# A closed ring as GeoJSON positions, counter-clockwise when `outer`, else clockwise.
-function _geojson_ring(ring, outer)
-    pts = Any[Any[Float64(GI.x(q)), Float64(GI.y(q))] for q in GI.getpoint(ring)]
-    pts = _closed(pts)
-    return (first(_ring_moments(pts)) > 0) == outer ? pts : reverse(pts)
-end
+# Checked before any work, so the answer does not depend on the shapes passed.
+_needs_geometry(what) = Base.get_extension(@__MODULE__, :RegionExplorerGeometryOpsExt) === nothing &&
+    throw(ArgumentError("$what needs the package GeometryOps, which RegionExplorer does not load itself " *
+                        "since 0.1.35: add GeometryOps to the app's Project.toml and load it with " *
+                        "`import GeometryOps` beside RegionExplorer"))
 
 """
     geo_subset(geo, keep; key = "AGS") -> FeatureCollection
@@ -631,8 +616,12 @@ on desktop windows (measured 0.9 to 1.5 for maps 440 to 560 px high) and on a
 phone in desktop view; the wider map of the "Karte" mode can show the page
 background beyond the regions listed. A region counts when its shape meets that
 area, not merely its bounding box. In the order of `level_geo`.
+
+It needs GeometryOps: name it in the app's `Project.toml` and `import GeometryOps`;
+without it the call is an `ArgumentError`.
 """
 function frame_neighbours(level_geo, region; key = "AGS", frame = nothing, margin = 0.12, aspect = (0.7, 1.6))
+    _needs_geometry("frame_neighbours")
     lo, hi = aspect
     0 < lo <= hi || throw(ArgumentError("frame_neighbours: `aspect` is (lowest, highest) width/height ratio, 0 < lowest <= highest; got $(repr(aspect))"))
     selected = _id_text(region, key, "selector", 1)
@@ -660,18 +649,12 @@ function _shown_areas(box, lo, hi)
 end
 
 # Whether a GeoJSON geometry meets one of the (lon0, lat0, lon1, lat1) areas:
-# its bounding box first, then its shape (GeometryOps).
+# its bounding box first, then its shape (the extension's `_shape_meets`).
 function _meets(geom, areas)
     a0, b0, a1, b1 = _bounds(geom)
     near = [r for r in areas if a0 <= r[3] && a1 >= r[1] && b0 <= r[4] && b1 >= r[2]]
-    isempty(near) && return false
-    shape = _gi_geometry(Val(Symbol(geom["type"])), geom)
-    shape === nothing && return true
-    return any(r -> GO.intersects(shape, _gi_polygon([[[r[1], r[2]], [r[3], r[2]], [r[3], r[4]], [r[1], r[4]]]])), near)
+    return !isempty(near) && _shape_meets(geom, near)
 end
-_gi_geometry(::Val{:Polygon}, g) = _gi_polygon(g["coordinates"])
-_gi_geometry(::Val{:MultiPolygon}, g) = GI.MultiPolygon([_gi_polygon(p) for p in g["coordinates"]])
-_gi_geometry(::Val, g) = nothing   # points and lines: their bounding box decides
 
 # A projection fitted to `fit`, keeping the app's projection type and settings.
 _with_fit(p::Union{Symbol,AbstractString}, fit) = (; type = string(p), fit)
@@ -1385,8 +1368,8 @@ end
 
 # "95", "99,8" ("99.8" in English): a level as a percentage without trailing zeros.
 function _level_text(level, lang)
-    text = rstrip(rstrip(de_number(100 * level; digits = 3), '0'), ',')
-    return _lang(lang) === :de ? text : replace(text, ',' => '.')
+    texts = table_texts(_lang(lang); percent = "{number}")
+    return rstrip(rstrip(format_number(level; texts, digits = 3, percent = true), '0'), only(texts.decimal))
 end
 
 _field_title(f::Pair) = (first(f), string(last(f)))
@@ -1632,7 +1615,8 @@ table row) and returns an action object (or nothing):
   search);
 - `table: '#id', q: 'text'`: set that table's search (`htmxoTableSearch`);
 - `open: key`: expand the master row of leaf `key` in place (lazy detail
-  included), within `table` when given.
+  included), within `table` when given. A row that is open stays open, and a
+  closed group around the row opens too.
 
 `window.regionExplorerAct(action)` runs the same actions from a link. A link's
 table search applies only when the link swaps in place, not when the browser
@@ -1649,12 +1633,16 @@ $(entries)
   if(installed) return;
   function esc(s){ return (window.CSS && CSS.escape) ? CSS.escape(String(s)) : String(s); }
   function openRow(table, key){
-    var sel = 'tr[data-htmxo-leaf="' + esc(key) + '"]';
-    var root = table ? document.querySelector(table) : document;
-    var r = root && (root.querySelector(sel) || (table ?
-            root.querySelector('[id="' + esc('row-' + key) + '"]') : document.getElementById('row-' + key)));
-    if(!r || r.getAttribute('aria-expanded') === 'true') return;
-    var b = r.querySelector('button[aria-controls]'); (b || r).click();
+    var root = table ? document.querySelector(table) : document; if(!root) return;
+    // An ungrouped row has only its id, where HTMXObjects writes "Köln 1" as "K--ln--1".
+    var id = 'row-' + key, safe = id.replace(/[^A-Za-z0-9_-]/gu, '--');
+    var r = root.querySelector('tr[data-htmxo-leaf="' + esc(key) + '"]') ||
+            root.querySelector('[id="' + esc(id) + '"]') || root.querySelector('[id="' + esc(safe) + '"]');
+    if(!r) return;
+    if(window.htmxoMdReveal) htmxoMdReveal(r);   // opens a closed group around the row
+    // The row's detail button says whether it is open; a row without one says it itself.
+    var b = r.querySelector('[data-htmxo-detail-toggle]') || r.querySelector('button[aria-controls]') || r;
+    if(b.getAttribute('aria-expanded') !== 'true') b.click();
   }
   function act(a){
     if(!a) return;
