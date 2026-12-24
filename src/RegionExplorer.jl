@@ -1633,10 +1633,11 @@ $(entries)
   if(installed) return;
   function esc(s){ return (window.CSS && CSS.escape) ? CSS.escape(String(s)) : String(s); }
   function openRow(table, key){
-    var sel = 'tr[data-htmxo-leaf="' + esc(key) + '"]';
-    var root = table ? document.querySelector(table) : document;
-    var r = root && (root.querySelector(sel) || (table ?
-            root.querySelector('[id="' + esc('row-' + key) + '"]') : document.getElementById('row-' + key)));
+    var root = table ? document.querySelector(table) : document; if(!root) return;
+    // An ungrouped row has only its id, where HTMXObjects writes "Köln 1" as "K--ln--1".
+    var id = 'row-' + key, safe = id.replace(/[^A-Za-z0-9_-]/gu, '--');
+    var r = root.querySelector('tr[data-htmxo-leaf="' + esc(key) + '"]') ||
+            root.querySelector('[id="' + esc(id) + '"]') || root.querySelector('[id="' + esc(safe) + '"]');
     if(!r) return;
     if(window.htmxoMdReveal) htmxoMdReveal(r);   // opens a closed group around the row
     // The row's detail button says whether it is open; a row without one says it itself.

@@ -31,7 +31,9 @@ failing at run time.
   goes from 0 to 10, and a `Bool` raises an `ArgumentError`.
 - `chart_click_script`'s `open: key` only opens. A second click on the same
   mark leaves the row open, where it closed the row before, and a closed group
-  around the row opens too, where the row stayed hidden before.
+  around the row opens too, where the row stayed hidden before. In a table
+  without groupings it also finds a row whose key has a space, an umlaut or
+  another special character, such as `Köln 1`; before, nothing happened.
 
 ## 0.1.34
 

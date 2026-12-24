@@ -23,14 +23,12 @@ const tableRow = ({row, button}) => {
     isOpen: () => state['aria-expanded'] === 'true'
   };
 };
-const flat = tableRow(fixture.flat), grouped = tableRow(fixture.grouped), revealed = [];
+const revealed = [];
 const chosen = new Map([
   ['tr[data-htmxo-leaf="own"]', row('own')],
   ['[id="row-legacy"]', row('legacy')],
   ['tr[data-htmxo-leaf="expanded"]', row('expanded', true)],
-  ['tr[data-htmxo-leaf="plain"]', row('plain', false, false)],
-  [`[id="${fixture.flat.row.id}"]`, flat],   // a flat row has no `data-htmxo-leaf`
-  [`tr[data-htmxo-leaf="${fixture.grouped.row['data-htmxo-leaf']}"]`, grouped]
+  ['tr[data-htmxo-leaf="plain"]', row('plain', false, false)]
 ]);
 const other = row('other');
 const document = {
@@ -40,11 +38,11 @@ const document = {
   },
   querySelector(selector) {
     if (selector === '#chosen') return {querySelector: s => chosen.get(s) || null};
-    if (selector === 'tr[data-htmxo-leaf="other"]' || selector === '#row-other') return other;
+    if (selector === 'tr[data-htmxo-leaf="other"]' || selector === '[id="row-other"]') return other;
     if (selector === '[data-region-zoom="a"]') return {click: () => zooms.push('a')};
-    return null;
+    return chosen.get(selector) || null;
   },
-  getElementById(id) { return id === 'row-other' ? other : null; }
+  getElementById(id) { return this.querySelector(`[id="${id}"]`); }
 };
 const window = {
   htmxoTableSearch: (table, query) => searches.push([table, query]),
@@ -77,14 +75,16 @@ window.regionExplorerAct({open: 'other'});
 assert.deepEqual(opened, ['own', 'legacy', 'plain', 'other'], 'unscoped actions still search the page');
 // Another click on the same mark leaves its row open, and a closed group
 // around the row opens before it.
-for (const [key, opens] of [['flat', flat], ['grouped', grouped]]) {
-  assert(!opens.isOpen(), `the ${key} row starts closed`);
+for (const written of fixture.rows) for (const table of ['#chosen', undefined]) {
+  const opens = tableRow(written), {key} = written, leaf = written.row['data-htmxo-leaf'];
+  chosen.set(leaf === undefined ? `[id="${written.row.id}"]` : `tr[data-htmxo-leaf="${leaf}"]`, opens);
+  assert(!opens.isOpen(), `the row ${key} starts closed`);
   revealed.length = 0;
   for (const time of ['first', 'second', 'third']) {
-    window.regionExplorerAct({table: '#chosen', open: key});
-    assert(opens.isOpen(), `the ${key} row is open after the ${time} click`);
+    window.regionExplorerAct({table, open: key});
+    assert(opens.isOpen(), `the row ${key} is open after the ${time} click (table: ${table})`);
   }
-  assert.deepEqual(revealed, [[opens, false], [opens, true], [opens, true]], `the group around the ${key} row opens first`);
+  assert.deepEqual(revealed, [[opens, false], [opens, true], [opens, true]], `the group around the row ${key} opens first`);
 }
 window.regionExplorerAct({zoom: 'a'});
 assert.deepEqual(zooms, ['a']);
