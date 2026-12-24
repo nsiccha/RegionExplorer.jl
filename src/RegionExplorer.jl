@@ -1615,7 +1615,8 @@ table row) and returns an action object (or nothing):
   search);
 - `table: '#id', q: 'text'`: set that table's search (`htmxoTableSearch`);
 - `open: key`: expand the master row of leaf `key` in place (lazy detail
-  included), within `table` when given.
+  included), within `table` when given. A row that is open stays open, and a
+  closed group around the row opens too.
 
 `window.regionExplorerAct(action)` runs the same actions from a link. A link's
 table search applies only when the link swaps in place, not when the browser
@@ -1636,8 +1637,11 @@ $(entries)
     var root = table ? document.querySelector(table) : document;
     var r = root && (root.querySelector(sel) || (table ?
             root.querySelector('[id="' + esc('row-' + key) + '"]') : document.getElementById('row-' + key)));
-    if(!r || r.getAttribute('aria-expanded') === 'true') return;
-    var b = r.querySelector('button[aria-controls]'); (b || r).click();
+    if(!r) return;
+    if(window.htmxoMdReveal) htmxoMdReveal(r);   // opens a closed group around the row
+    // The row's detail button says whether it is open; a row without one says it itself.
+    var b = r.querySelector('[data-htmxo-detail-toggle]') || r.querySelector('button[aria-controls]') || r;
+    if(b.getAttribute('aria-expanded') !== 'true') b.click();
   }
   function act(a){
     if(!a) return;

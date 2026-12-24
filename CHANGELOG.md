@@ -29,6 +29,9 @@ failing at run time.
   columns do, where `100 * 0.145` is 14.499999999999998. Of the shares with
   three decimals from 0 to 1, 0.145, 0.285, 0.565 and 0.575 change. `digits`
   goes from 0 to 10, and a `Bool` raises an `ArgumentError`.
+- `chart_click_script`'s `open: key` only opens. A second click on the same
+  mark leaves the row open, where it closed the row before, and a closed group
+  around the row opens too, where the row stayed hidden before.
 
 ## 0.1.34
 

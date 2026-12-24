@@ -6,16 +6,31 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const fixture = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
 const listeners = new Map(), searches = [], opened = [], zooms = [];
-const row = (name, expanded = false, button = true) => ({
-  getAttribute: () => String(expanded),
-  querySelector: () => button ? {click: () => opened.push(name)} : null,
-  click: () => opened.push(name)
-});
+const row = (name, expanded = false, button = true) => {
+  const self = {getAttribute: () => String(expanded), click: () => opened.push(name)};
+  return {...self, querySelector: () => button ? self : null};
+};
+// A row of `explorer_table`; its button opens and closes it as HTMXObjects' does.
+const tableRow = ({row, button}) => {
+  const state = {...button};
+  const control = {
+    getAttribute: name => state[name] ?? null,
+    click: () => { state['aria-expanded'] = String(state['aria-expanded'] !== 'true'); }
+  };
+  return {
+    getAttribute: name => row[name] ?? null,
+    querySelector: selector => /^(button)?\[(data-htmxo-detail-toggle|aria-controls)\]$/.test(selector) ? control : null,
+    isOpen: () => state['aria-expanded'] === 'true'
+  };
+};
+const flat = tableRow(fixture.flat), grouped = tableRow(fixture.grouped), revealed = [];
 const chosen = new Map([
   ['tr[data-htmxo-leaf="own"]', row('own')],
   ['[id="row-legacy"]', row('legacy')],
   ['tr[data-htmxo-leaf="expanded"]', row('expanded', true)],
-  ['tr[data-htmxo-leaf="plain"]', row('plain', false, false)]
+  ['tr[data-htmxo-leaf="plain"]', row('plain', false, false)],
+  [`[id="${fixture.flat.row.id}"]`, flat],   // a flat row has no `data-htmxo-leaf`
+  [`tr[data-htmxo-leaf="${fixture.grouped.row['data-htmxo-leaf']}"]`, grouped]
 ]);
 const other = row('other');
 const document = {
@@ -31,8 +46,11 @@ const document = {
   },
   getElementById(id) { return id === 'row-other' ? other : null; }
 };
-const window = {htmxoTableSearch: (table, query) => searches.push([table, query])};
-const context = vm.createContext({window, document, htmxoTableSearch: window.htmxoTableSearch});
+const window = {
+  htmxoTableSearch: (table, query) => searches.push([table, query]),
+  htmxoMdReveal: target => revealed.push([target, target.isOpen && target.isOpen()])
+};
+const context = vm.createContext({window, document, ...window});
 const emit = (type, event) => { for (const fn of listeners.get(type) || []) fn(event); };
 assert(!/<\/script/i.test(fixture.script), 'a route id must not close the embedding script');
 vm.runInContext(fixture.script, context);
@@ -57,6 +75,17 @@ window.regionExplorerAct({table: '#missing', open: 'other'});
 assert.deepEqual(opened, ['own', 'legacy', 'plain'], 'explicit table confines row expansion');
 window.regionExplorerAct({open: 'other'});
 assert.deepEqual(opened, ['own', 'legacy', 'plain', 'other'], 'unscoped actions still search the page');
+// Another click on the same mark leaves its row open, and a closed group
+// around the row opens before it.
+for (const [key, opens] of [['flat', flat], ['grouped', grouped]]) {
+  assert(!opens.isOpen(), `the ${key} row starts closed`);
+  revealed.length = 0;
+  for (const time of ['first', 'second', 'third']) {
+    window.regionExplorerAct({table: '#chosen', open: key});
+    assert(opens.isOpen(), `the ${key} row is open after the ${time} click`);
+  }
+  assert.deepEqual(revealed, [[opens, false], [opens, true], [opens, true]], `the group around the ${key} row opens first`);
+}
 window.regionExplorerAct({zoom: 'a'});
 assert.deepEqual(zooms, ['a']);
 vm.runInContext(fixture.update, context);

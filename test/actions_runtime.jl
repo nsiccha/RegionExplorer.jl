@@ -6,11 +6,23 @@ using HTMXObjects
 
 include("action_fixtures.jl")
 
+# The rows `explorer_table` writes: their own attributes and their detail
+# button's, so the check opens HTMXObjects' markup and not an imitation of it.
+attributes(tag) = Dict(m[1] => m[2] for m in eachmatch(r"([\w-]+)=\"([^\"]*)\"", tag))
+function table_row(id; kwargs...)
+    table = html(explorer_table([(; id, name = "Site", group = "g")]; key = r -> r.id, id = "t",
+                                columns = [Column("Name"; cell = r -> r.name)], detail_url = r -> "/d", kwargs...))
+    row, cells = only(eachmatch(r"(<tr[^>]*htmxoMdToggle[^>]*>)(.*?)</tr>"s, table))
+    return (; row = attributes(row), button = attributes(match(r"<button[^>]*data-htmxo-detail-toggle[^>]*>", cells).match))
+end
+flat = table_row("flat")
+grouped = table_row("grouped"; groupings = ["Group" => (r -> r.group)], group_by = "Group")
+
 queries = action_queries()
 ids = ["map", "__proto__", "constructor", "toString", "hasOwnProperty", filter(!isempty, queries)...]
 routes = Dict(id => "function(d){ return {table: '#chosen', q: d.name}; }" for id in ids)
 actions = [link_action(q; table = "#chosen") for q in queries]
-fixture = (; script = chart_click_script(routes), ids, queries, actions,
+fixture = (; script = chart_click_script(routes), ids, queries, actions, flat, grouped,
              update = chart_click_script(Dict("map" => "function(d){ return {table: '#chosen', q: 'updated'}; }")))
 mktemp() do path, io
     write(io, AlgebraOfVega.JSON.json(fixture))
