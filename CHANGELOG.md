@@ -11,6 +11,18 @@ floor, for example `[compat] RegionExplorer = "0.1.1"`, so an environment that
 pins an older RegionExplorer commit is refused when it resolves instead of
 failing at run time.
 
+## 0.1.35
+
+- **Breaking:** RegionExplorer no longer loads GeometryOps. An app that calls
+  `frame_neighbours` or `merge_features_by_key(...; dissolve = true)` names
+  GeometryOps in its own `Project.toml` and loads it with `import GeometryOps`
+  beside RegionExplorer; an app that already does changes nothing. Without it
+  both calls raise an `ArgumentError` that names the package. Everything else,
+  `choropleth` and `merge_features_by_key` without `dissolve` included, works
+  without it. An app that calls neither no longer installs GeometryOps and the
+  packages only it needs, and no longer needs a source for
+  OpenBLASConsistentFPCSR_jll on Julia 1.10 on RegionExplorer's account.
+
 ## 0.1.34
 
 - `de_number`, `de_int`, `de_percent`, `de_signed_percent` and the compact
