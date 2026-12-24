@@ -22,6 +22,13 @@ failing at run time.
   without it. An app that calls neither no longer installs GeometryOps and the
   packages only it needs, and no longer needs a source for
   OpenBLASConsistentFPCSR_jll on Julia 1.10 on RegionExplorer's account.
+- `de_percent`, `de_signed_percent`, the percentages of the risk texts and a
+  funnel limit's level are no longer one step too low where the share lies
+  halfway between two printed percentages: `de_percent(0.145)` is `15 %`,
+  before `14 %`. They move the share's decimal point as HTMXObjects' percent
+  columns do, where `100 * 0.145` is 14.499999999999998. Of the shares with
+  three decimals from 0 to 1, 0.145, 0.285, 0.565 and 0.575 change. `digits`
+  goes from 0 to 10, and a `Bool` raises an `ArgumentError`.
 
 ## 0.1.34
 

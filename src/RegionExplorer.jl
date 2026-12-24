@@ -73,11 +73,9 @@ const _TEXTS = (
           funnel_limits = ("lower {level}% limit", "upper {level}% limit")))
 _texts(lang) = _TEXTS[_lang(lang)]
 
-# English digits for RegionExplorer's own few numbers (a risk's percentage, a
-# funnel limit's level): `de_number`'s with the separators swapped, 1,234.5.
-_en_number(x; digits = 1) = map(c -> c == '.' ? ',' : c == ',' ? '.' : c, de_number(x; digits))
+# A share as a whole percentage in the page's language (a risk's): "15 %", "15%".
 _percent(x, lang) = _lang(lang) === :de ? de_percent(x) :
-    missingish(x) ? "–" : _en_number(100 * Float64(x); digits = 0) * "%"
+    missingish(x) ? "–" : format_number(x; digits = 0, percent = true)
 
 # --- German number formatting ----------------------------------------------
 
@@ -116,7 +114,11 @@ function de_number(x; digits = 1)
 end
 
 de_int(x) = de_number(x; digits = 0)
-de_percent(x; digits = 0) = missingish(x) ? "–" : de_number(100 * Float64(x); digits) * " %"
+# HTMXObjects moves the share's decimal point, so 0.145 is 14.5 and writes 15 %;
+# 100 * 0.145 is 14.499999999999998 and would write 14 %.
+const _DE_PERCENT_TEXTS = table_texts(:de; percent = "{number} %")
+de_percent(x; digits = 0) = missingish(x) ? "–" :
+    format_number(x; texts = _DE_PERCENT_TEXTS, digits, percent = true)
 de_signed_percent(x; digits = 0) = missingish(x) ? "–" :
     (x > 0 ? "+" : "") * de_percent(x; digits)
 
@@ -1366,8 +1368,8 @@ end
 
 # "95", "99,8" ("99.8" in English): a level as a percentage without trailing zeros.
 function _level_text(level, lang)
-    text = rstrip(rstrip(de_number(100 * level; digits = 3), '0'), ',')
-    return _lang(lang) === :de ? text : replace(text, ',' => '.')
+    texts = table_texts(_lang(lang); percent = "{number}")
+    return rstrip(rstrip(format_number(level; texts, digits = 3, percent = true), '0'), only(texts.decimal))
 end
 
 _field_title(f::Pair) = (first(f), string(last(f)))

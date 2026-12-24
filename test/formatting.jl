@@ -22,6 +22,13 @@
     @test de_int(1859) == "1.859"
     @test de_percent(0.5476; digits = 1) == "54,8 %"
     @test de_percent(missing) == "–"
+    # A share's decimal point moves; 100 * 0.145 is 14.499999999999998.
+    @test de_percent(0.145) == "15 %" && de_signed_percent(0.145) == "+15 %" && de_signed_percent(-0.145) == "−15 %"
+    @test all(i -> de_percent(i / 1000) == "$((i + 5) ÷ 10) %", 0:999)
+    @test all(i -> de_percent(i / 10000; digits = 1) == replace("$((i + 5) ÷ 10 / 10) %", '.' => ','), 0:9999)
+    @test RegionExplorer._percent(0.145, :en) == "15%" && RegionExplorer._percent(0.145, :de) == "15 %"
+    @test RegionExplorer._level_text.((0.95, 0.998, 0.9), :de) == ("95", "99,8", "90")
+    @test RegionExplorer._level_text.((0.95, 0.998, 0.9), :en) == ("95", "99.8", "90")
     @test de_signed_percent(0.05) == "+5 %"
     @test de_signed_percent(-0.05) == "−5 %"
     @test missingish(missing) && missingish(nothing) && missingish(NaN)
