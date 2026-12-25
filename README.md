@@ -323,7 +323,7 @@ first the default.
 German defaults: the header's home link, the main navigation with the entry of
 the page being read marked `aria-current="page"`, a skip link and a footer;
 `<html lang="de">` unless the route declares a `__lang__`; toasts in that
-language (`error_texts(:de)`, English for any other). The head brings `explorer_assets()` and AlgebraOfVega's
+language, German or else English. The head brings `explorer_assets()` and AlgebraOfVega's
 `vega_head(; vega...)` itself:
 
 ```julia

@@ -1558,7 +1558,7 @@ function _zoom_link(e, target)
     get(e, :current, false) && (attrs = merge(attrs, (; aria_current = "true")))
     if get(e, :table, nothing) !== nothing
         action = (; table = string(e.table), q = string(something(get(e, :q, nothing), "")))
-        attrs = merge(attrs, (; data_region_action = _js_literal(action)))
+        attrs = merge(attrs, (; data_region_action = script_json(action)))
     end
     return h.a(e.text; attrs...)
 end
@@ -1573,11 +1573,6 @@ out in place (each with its `page`), the last is the current region.
 breadcrumb(entries; target) = h.nav(aria_label = "breadcrumb", class = "region-explorer-breadcrumb")(
     h.ul((h.li(i == length(entries) ? h.strong(e.text) : _zoom_link(e, target))
           for (i, e) in enumerate(entries))...))
-
-# JSON for action attributes and script literals. JSON owns control
-# character escaping; escaping '<' also keeps a route id from closing an HTML
-# script element. The two Unicode separators stay safe in JavaScript strings.
-_js_literal(x) = replace(AoV.JSON.json(x), '<' => "\\u003c", '\u2028' => "\\u2028", '\u2029' => "\\u2029")
 
 # --- Chart clicks: update the table in place --------------------------------------
 
@@ -1615,8 +1610,11 @@ table row) and returns an action object (or nothing):
   search);
 - `table: '#id', q: 'text'`: set that table's search (`htmxoTableSearch`);
 - `open: key`: expand the master row of leaf `key` in place (lazy detail
-  included), within `table` when given. A row that is open stays open, and a
-  closed group around the row opens too.
+  included), within `table` when given, and put the row's link in the address,
+  as when the reader opens it. A row that is open stays open, a closed group or
+  tab around the row opens too, and a row the table's search hides stays hidden.
+  HTMXObjects' `htmxoReveal` does it, which every page of `explorer_page`,
+  `pico_page` or `htmx` carries.
 
 `window.regionExplorerAct(action)` runs the same actions from a link. A link's
 table search applies only when the link swaps in place, not when the browser
@@ -1624,7 +1622,7 @@ opens its page (Ctrl/Cmd-click). The script may sit in the page body: running
 it again (Back restores the body) updates the routes without adding listeners.
 """
 function chart_click_script(routes::AbstractDict)
-    entries = join(["  routes[" * _js_literal(string(k)) * "] = " * v * ";" for (k, v) in routes], "\n")
+    entries = join(["  routes[" * script_json(string(k)) * "] = " * v * ";" for (k, v) in routes], "\n")
     return """
 (function(){
   var installed = window.regionExplorerRoutes;
@@ -1638,11 +1636,7 @@ $(entries)
     var id = 'row-' + key, safe = id.replace(/[^A-Za-z0-9_-]/gu, '--');
     var r = root.querySelector('tr[data-htmxo-leaf="' + esc(key) + '"]') ||
             root.querySelector('[id="' + esc(id) + '"]') || root.querySelector('[id="' + esc(safe) + '"]');
-    if(!r) return;
-    if(window.htmxoMdReveal) htmxoMdReveal(r);   // opens a closed group around the row
-    // The row's detail button says whether it is open; a row without one says it itself.
-    var b = r.querySelector('[data-htmxo-detail-toggle]') || r.querySelector('button[aria-controls]') || r;
-    if(b.getAttribute('aria-expanded') !== 'true') b.click();
+    if(r) htmxoReveal(r, {scroll: false, address: true});
   }
   function act(a){
     if(!a) return;
@@ -2062,31 +2056,31 @@ _html(x) = sprint(show, MIME"text/html"(), x)
 
 """
     explorer_page(content; title, head_title=title, nav=[], base="", assets="assets/vendor",
-                  vega=(;), lang=<the route's __lang__, else "de">, error_texts=error_texts(lang),
-                  extra_head=[], kw...)
+                  vega=(;), lang=<the route's __lang__, else "de">, extra_head=[], kw...)
 
 HTMXObjects' `pico_page` with RegionExplorer's head, German unless the route
 declares another language: `lang` is the page's `<html lang>`, and the
-framework's words (`error_texts`) follow it, German for "de", else English. The
-header's home link is `title` (bold) to `base * "/"`; `nav` holds `pico_page`'s
-navigation entries (`label => href`, `private(label => href)`, or elements),
-and the entry of the page being read gets `aria-current="page"`. `head_title`
-is the document's `<title>`. The head carries `explorer_assets()` and
-AlgebraOfVega's `vega_head(; vega...)` (`vega = nothing` leaves it out), then
-`extra_head`; an `extra_head` element identical to one of those is left out.
+framework's words (the header's, the failed-request messages) follow it, German
+for "de", else English. The header's home link is `title` (bold) to
+`base * "/"`; `nav` holds `pico_page`'s navigation entries (`label => href`,
+`private(label => href)`, or elements), and the entry of the page being read
+gets `aria-current="page"`. `head_title` is the document's `<title>`. The head
+carries `explorer_assets()` and AlgebraOfVega's `vega_head(; vega...)`
+(`vega = nothing` leaves it out), then `extra_head`; an `extra_head` element
+identical to one of those is left out.
 Every other keyword (`footer`, `nav_label`, `skip_link`, `runtime`, `tables`,
-the library versions, …) goes to `pico_page`.
+`error_texts` for an app's own wording, the library versions, …) goes to
+`pico_page`.
 """
 function explorer_page(content; title, head_title = title, nav = Pair[], base = "",
                        assets = "assets/vendor", vega = (;),
-                       lang = _page_lang(),
-                       error_texts = HTMXObjects.error_texts(_lang(lang)), extra_head = Any[], kw...)
+                       lang = _page_lang(), extra_head = Any[], kw...)
     own = Any[explorer_assets()...]
     vega === nothing || append!(own, AoV.vega_head(; vega...))
     rendered = Set(_html(x) for x in own)
     head = vcat(own, Any[x for x in extra_head if _html(x) ∉ rendered])
     return HTMXObjects.pico_page(content; brand = title => base * "/", nav, title = head_title,
-                                 assets, lang, error_texts, extra_head = head, kw...)
+                                 assets, lang, extra_head = head, kw...)
 end
 
 end # module RegionExplorer

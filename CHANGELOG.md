@@ -11,6 +11,20 @@ floor, for example `[compat] RegionExplorer = "0.1.1"`, so an environment that
 pins an older RegionExplorer commit is refused when it resolves instead of
 failing at run time.
 
+## 0.1.36
+
+- `chart_click_script`'s `open: key` opens the row with HTMXObjects'
+  `htmxoReveal`, where it looked up the table's own button and clicked it. A row
+  in a tab that is not shown now opens its tab too. The row's link goes into the
+  address also when the row was open already. A row that the table's search
+  hides keeps its detail closed. The page still does not scroll.
+- `explorer_page` leaves the framework's words to HTMXObjects, which writes them
+  in the page's language: German, or English for an English page, as before. An
+  app that passes `error_texts` with words of its own keeps them.
+  `error_texts = nothing` now also gives the page's language, where older
+  HTMXObjects versions wrote English; pass `error_texts(:en)` for that.
+- Requires HTMXObjects 0.1.337.
+
 ## 0.1.35
 
 - **Breaking:** RegionExplorer no longer loads GeometryOps. An app that calls

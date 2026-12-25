@@ -6,15 +6,13 @@ using HTMXObjects
 
 include("action_fixtures.jl")
 
-# The rows `explorer_table` writes: their own attributes and their detail
-# button's, so the check opens HTMXObjects' markup and not an imitation of it.
+# The rows `explorer_table` writes, with the attributes a click finds them by.
 attributes(tag) = Dict(m[1] => m[2] for m in eachmatch(r"([\w-]+)=\"([^\"]*)\"", tag))
 function table_row(id; grouped)
     kwargs = grouped ? (; groupings = ["Group" => (r -> r.group)], group_by = "Group") : (;)
     table = html(explorer_table([(; id, name = "Site", group = "g")]; key = r -> r.id, id = "t",
                                 columns = [Column("Name"; cell = r -> r.name)], detail_url = r -> "/d", kwargs...))
-    row, cells = only(eachmatch(r"(<tr[^>]*htmxoMdToggle[^>]*>)(.*?)</tr>"s, table))
-    return (; key = id, row = attributes(row), button = attributes(match(r"<button[^>]*data-htmxo-detail-toggle[^>]*>", cells).match))
+    return (; key = id, row = attributes(only(eachmatch(r"<tr[^>]*htmxoMdToggle[^>]*>", table)).match))
 end
 # An ungrouped row has only an id, in which HTMXObjects writes "Köln 1" as "K--ln--1".
 rows = [table_row(id; grouped) for (id, grouped) in
