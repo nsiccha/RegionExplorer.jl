@@ -87,7 +87,7 @@ Base.getindex(s::CountedSelectors, i::Int) = (s.visits[] += 1; s.ids[i])
         end
     end
 
-    @testset "Union ignores empty polygons only" begin
+    @testset "Shapes ignore empty polygons only" begin
         empty = feature(1, Any[]; name = "first")
         union_of(fs) = merge_features_by_key(fs, "AGS"; dissolve = true)
         expected = coords(only(union_of([a])))
@@ -107,6 +107,10 @@ Base.getindex(s::CountedSelectors, i::Int) = (s.visits[] += 1; s.ids[i])
         @test all_empty[1]["geometry"]["type"] == "MultiPolygon" && isempty(coords(all_empty[1]))
         @test all_empty[1]["properties"]["name"] == "first"
         @test_throws ArgumentError union_of([a, feature(1, [Any[]])])
+        # Drawn around a framed region, too: an empty part hides no neighbour.
+        parted = feature(2, Any[Any[], coords(b)]; type = "MultiPolygon")
+        @test frame_neighbours([a, parted], "1") == frame_neighbours([a, b], "1") == ["2"]
+        @test_throws ArgumentError frame_neighbours([a, feature(2, Any[only(coords(b)), Any[]])], "1")
     end
 
     @testset "A saved move requires a position" begin

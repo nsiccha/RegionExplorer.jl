@@ -11,6 +11,14 @@ floor, for example `[compat] RegionExplorer = "0.1.1"`, so an environment that
 pins an older RegionExplorer commit is refused when it resolves instead of
 failing at run time.
 
+## 0.1.37
+
+- `frame_neighbours` finds a neighbour whose MultiPolygon has an empty polygon
+  among its parts, where it stopped with a `BoundsError`. Empty polygons are
+  skipped, as `merge_features_by_key(...; dissolve = true)` skips them. A polygon
+  with an empty ring is still an `ArgumentError` in both, whose text no longer
+  speaks of dissolving.
+
 ## 0.1.36
 
 - `chart_click_script`'s `open: key` opens the row with HTMXObjects'

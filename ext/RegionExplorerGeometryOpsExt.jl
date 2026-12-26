@@ -13,7 +13,7 @@ import RegionExplorer: RegionExplorer, _dissolve, _ring_moments, _shape_meets
 # `target` keeps the areal part where two parts touch along a line, and its
 # default Foster-Hormann clipping fails on shared borders, so OverlayNG is named.
 function _dissolve(polygons)
-    parts = Any[_gi_polygon(p) for p in polygons if !isempty(p)]
+    parts = Vector{Any}(_gi_polygons(polygons))
     isempty(parts) && return Any[]
     while length(parts) > 1
         parts = Any[i < length(parts) ? GI.MultiPolygon(GO.union(GO.OverlayNG(), parts[i], parts[i+1];
@@ -27,9 +27,11 @@ end
 
 _closed(ring) = first(ring) == last(ring) ? ring : vcat(ring, [first(ring)])
 function _gi_polygon(rings)
-    any(isempty, rings) && throw(ArgumentError("cannot dissolve a polygon with an empty ring"))
+    any(isempty, rings) && throw(ArgumentError("a polygon has an empty ring, so its shape is not known"))
     return GI.Polygon([GI.LinearRing([(Float64(q[1]), Float64(q[2])) for q in _closed(r)]) for r in rings])
 end
+# The polygons of a MultiPolygon's coordinates, without the empty ones, which cover nothing.
+_gi_polygons(polygons) = [_gi_polygon(p) for p in polygons if !isempty(p)]
 
 # A closed ring as GeoJSON positions, counter-clockwise when `outer`, else clockwise.
 function _geojson_ring(ring, outer)
@@ -46,7 +48,7 @@ function _shape_meets(geom, boxes)
     return any(r -> GO.intersects(shape, _gi_polygon([[[r[1], r[2]], [r[3], r[2]], [r[3], r[4]], [r[1], r[4]]]])), boxes)
 end
 _gi_geometry(::Val{:Polygon}, g) = _gi_polygon(g["coordinates"])
-_gi_geometry(::Val{:MultiPolygon}, g) = GI.MultiPolygon([_gi_polygon(p) for p in g["coordinates"]])
+_gi_geometry(::Val{:MultiPolygon}, g) = GI.MultiPolygon(_gi_polygons(g["coordinates"]))
 _gi_geometry(::Val, g) = nothing   # points and lines: their bounding box decides
 
 end
