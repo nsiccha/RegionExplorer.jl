@@ -11,6 +11,16 @@ floor, for example `[compat] RegionExplorer = "0.1.1"`, so an environment that
 pins an older RegionExplorer commit is refused when it resolves instead of
 failing at run time.
 
+## 0.1.38
+
+- `chart_click_script` now opens rows in groups that load their rows on demand.
+  It passes the key and optional table directly to HTMXObjects' `htmxoReveal`.
+  A missing table or row still leaves other tables alone.
+- **Breaking:** To open a row in a table nested inside a detail, name that
+  table in the action. If an element in the search scope has the key as its
+  id, it takes priority over the row. Give that element a distinct id.
+- Requires HTMXObjects 0.1.353.
+
 ## 0.1.37
 
 - `frame_neighbours` finds a neighbour whose MultiPolygon has an empty polygon

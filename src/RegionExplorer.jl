@@ -1613,10 +1613,12 @@ table row) and returns an action object (or nothing):
 - `table: '#id', q: 'text'`: set that table's search (`htmxoTableSearch`);
 - `open: key`: expand the master row of leaf `key` in place (lazy detail
   included), within `table` when given, and put the row's link in the address,
-  as when the reader opens it. A row that is open stays open, a closed group or
-  tab around the row opens too, and a row the table's search hides stays hidden.
-  HTMXObjects' `htmxoReveal` does it, which every page of `explorer_page`,
-  `pico_page` or `htmx` carries.
+  as when the reader opens it. A row that is open stays open. Closed tabs and
+  groups open too, loading their rows on demand. A row the table's search
+  hides stays hidden. To target a table inside a detail, name it explicitly.
+  Avoid element ids equal to a key in the search scope: HTMXObjects'
+  `htmxoReveal` gives the element priority. Every page of `explorer_page`,
+  `pico_page` or `htmx` carries that function.
 
 `window.regionExplorerAct(action)` runs the same actions from a link. A link's
 table search applies only when the link swaps in place, not when the browser
@@ -1632,21 +1634,13 @@ function chart_click_script(routes::AbstractDict)
 $(entries)
   if(installed) return;
   function esc(s){ return (window.CSS && CSS.escape) ? CSS.escape(String(s)) : String(s); }
-  function openRow(table, key){
-    var root = table ? document.querySelector(table) : document; if(!root) return;
-    // An ungrouped row has only its id, where HTMXObjects writes "Köln 1" as "K--ln--1".
-    var id = 'row-' + key, safe = id.replace(/[^A-Za-z0-9_-]/gu, '--');
-    var r = root.querySelector('tr[data-htmxo-leaf="' + esc(key) + '"]') ||
-            root.querySelector('[id="' + esc(id) + '"]') || root.querySelector('[id="' + esc(safe) + '"]');
-    if(r) htmxoReveal(r, {scroll: false, address: true});
-  }
   function act(a){
     if(!a) return;
     if(a.zoom != null){
       var z = document.querySelector('[data-region-zoom="' + esc(a.zoom) + '"]'); if(z) z.click();
     }
     if(a.table && a.q != null && window.htmxoTableSearch) htmxoTableSearch(a.table, a.q);
-    if(a.open != null) openRow(a.table, a.open);
+    if(a.open != null) htmxoReveal(a.open, {within: a.table || undefined, scroll: false, address: true});
   }
   window.regionExplorerAct = act;
   document.addEventListener('click', function(e){
