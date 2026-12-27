@@ -863,10 +863,12 @@ function _cell_bounds(c, rows, key, what)
         "or pass `frame` = the region's GeoJSON, a box you computed together with `frame_margin = 0`, or `frame = nothing`"))
     keep = rows === nothing ? nothing : Set(_table_ids(Tables.columns(rows), _data_key(key)))
     ids = keep === nothing ? nothing : collect(_table_ids(t, _geo_key(key)))
-    w, s, e, n = Inf, Inf, -Inf, -Inf
-    for (i, (bw, bs, be, bn)) in enumerate(zip(_edges(t)...))
-        keep === nothing || ids[i] in keep || continue
-        w, s, e, n = min(w, bw), min(s, bs), max(e, be), max(n, bn)
+    w, s, e, n = _bounds() do f
+        for (i, (bw, bs, be, bn)) in enumerate(zip(_edges(t)...))
+            keep === nothing || ids[i] in keep || continue
+            f(bw, bs)
+            f(be, bn)
+        end
     end
     isfinite(w) || throw(ArgumentError("choropleth: `frame = :auto` frames the map on $what, but none of them has a box"))
     return _corners([w, s], [e, n])
