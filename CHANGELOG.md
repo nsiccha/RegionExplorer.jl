@@ -16,9 +16,10 @@ failing at run time.
 - `chart_click_script` now opens rows in groups that load their rows on demand.
   It passes the key and optional table directly to HTMXObjects' `htmxoReveal`.
   A missing table or row still leaves other tables alone.
-- **Breaking:** To open a row in a table nested inside a detail, name that
-  table in the action. If an element in the search scope has the key as its
-  id, it takes priority over the row. Give that element a distinct id.
+- **Breaking:** A named table excludes tables nested in its details. To scope
+  a click to a nested table, name it directly. Omitting `table` still searches
+  the page. If an element in scope has the key as its id, it takes priority
+  over the row. Give that element a distinct id.
 - Requires HTMXObjects 0.1.353.
 
 ## 0.1.37

@@ -1615,10 +1615,10 @@ table row) and returns an action object (or nothing):
   included), within `table` when given, and put the row's link in the address,
   as when the reader opens it. A row that is open stays open. Closed tabs and
   groups open too, loading their rows on demand. A row the table's search
-  hides stays hidden. To target a table inside a detail, name it explicitly.
-  Avoid element ids equal to a key in the search scope: HTMXObjects'
-  `htmxoReveal` gives the element priority. Every page of `explorer_page`,
-  `pico_page` or `htmx` carries that function.
+  hides stays hidden. Without `table` the search covers the page. A named table
+  excludes tables nested in its details. If an element in scope has the key
+  as its id, HTMXObjects' `htmxoReveal` gives it priority over the row.
+  Every page of `explorer_page`, `pico_page` or `htmx` carries that function.
 
 `window.regionExplorerAct(action)` runs the same actions from a link. A link's
 table search applies only when the link swaps in place, not when the browser
